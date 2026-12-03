@@ -1,5 +1,7 @@
 # Changelog
 
+## [v0.5.1](https://github.com/babarot/regomark/compare/v0.5.0...v0.5.1) - 2026-12-03
+
 ## [v0.5.0](https://github.com/babarot/regomark/compare/v0.4.0...v0.5.0) - 2026-11-25
 ### New Features
 - Add --format sarif to check by @babarot in https://github.com/babarot/regomark/pull/23
