@@ -51,6 +51,11 @@ func TestParseErrors(t *testing.T) {
 		{"documents pattern outside", "documents: ['../**/*.md']\npolicy: policy\nentrypoint: adr\n", "must be inside the repository"},
 		{"documents pattern not strings", "documents: [[a]]\npolicy: policy\nentrypoint: adr\n", "cannot unmarshal"},
 		{"empty skip rule", base + "skip_rules: ['']\n", "skip_rules: an entry is empty"},
+		{"files not a string or list", base + "files: {a: b}\n", "files: must be a pattern or a list of patterns"},
+		{"files empty list", base + "files: []\n", "files: must have a pattern"},
+		{"files empty pattern", base + "files: ['*/action.yml', '']\n", "files: an entry is empty"},
+		{"files bad pattern", base + "files: ['**/[']\n", `files: "**/[" is not a valid pattern`},
+		{"files pattern outside", base + "files: ['../*.yml']\n", "files: \"../*.yml\": must be inside the repository"},
 		{"unknown judge key", base + "judge:\n  enabled: true\n", "field enabled is not a known key"},
 		{"empty command", base + "judge:\n  command: []\n", "judge.command: must name a command"},
 		{"command not a list", base + "judge:\n  command: claude -p\n", "cannot unmarshal"},
@@ -88,6 +93,31 @@ func TestParseDocuments(t *testing.T) {
 			}
 			if !reflect.DeepEqual(c.Documents, tt.want) {
 				t.Errorf("documents = %#v, want %#v", c.Documents, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseFiles(t *testing.T) {
+	base := "documents: docs\npolicy: p\nentrypoint: adr\n"
+	tests := []struct {
+		name, yaml string
+		want       Files
+	}{
+		{"unset", base, nil},
+		{"null", base + "files:\n", nil},
+		{"one pattern", base + "files: '*/action.yml'\n", Files{"*/action.yml"}},
+		{"one path", base + "files: Makefile\n", Files{"Makefile"}},
+		{"list, cleaned", base + "files: ['./*/action.yml', 'docs/**']\n", Files{"*/action.yml", "docs/**"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Parse([]byte(tt.yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(c.Files, tt.want) {
+				t.Errorf("files = %#v, want %#v", c.Files, tt.want)
 			}
 		})
 	}

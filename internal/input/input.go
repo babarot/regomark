@@ -6,17 +6,21 @@ package input
 // SchemaVersion is the version of the input this regomark produces. A policy
 // set declares the version it was written for, and regomark refuses to
 // evaluate it against any other.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // Input is the whole input of the policies.
 type Input struct {
 	// SchemaVersion is the version of this structure.
-	SchemaVersion int `json:"schema_version" jsonschema:"enum=3"`
+	SchemaVersion int `json:"schema_version" jsonschema:"enum=4"`
 	// Root is the repository root that every path is relative to. It is
 	// always ".", so the input does not depend on where the repository is.
 	Root string `json:"root" jsonschema:"enum=."`
 	// Documents are the Markdown documents, sorted by path.
 	Documents []Document `json:"documents"`
+	// Files are the files the files key names, of any kind, sorted by path,
+	// and empty when it is not set. Only their paths are read, not what is
+	// in them.
+	Files []File `json:"files"`
 	// Judgments are the answers to the questions the policies ask, sorted
 	// by path, id and line. They are empty while the questions and deny are
 	// evaluated, so that neither depends on them.
@@ -41,6 +45,17 @@ type Document struct {
 	// Links are all the links in the document, reference-style ones
 	// included, in document order.
 	Links []Link `json:"links"`
+}
+
+// File is one file the files key names.
+type File struct {
+	// Path is the root-relative path of the file.
+	Path string `json:"path" jsonschema:"minLength=1"`
+	// Name is the file name.
+	Name string `json:"name" jsonschema:"minLength=1"`
+	// Dir is the root-relative directory the file is in, "." for the
+	// repository root.
+	Dir string `json:"dir" jsonschema:"minLength=1"`
 }
 
 // Block is one top-level block of a document.

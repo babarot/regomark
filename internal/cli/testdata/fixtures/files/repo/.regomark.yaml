@@ -1,0 +1,7 @@
+documents: docs
+policy: .regomark/policy
+entrypoint: docs
+files:
+  - "*/action.yml"
+  - "*/action.yaml"
+  - "action.yml"

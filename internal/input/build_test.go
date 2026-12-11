@@ -261,3 +261,80 @@ func TestBuildPatterns(t *testing.T) {
 		t.Errorf("broken link: error = %v", err)
 	}
 }
+
+func TestBuildFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		".gitignore":              "local/\n",
+		"docs/a.md":               "# a\n",
+		"action.yml":              "root\n",
+		"build/action.yml":        "build\n",
+		"deploy/action.yaml":      "deploy\n",
+		"deploy/README.md":        "# deploy\n",
+		"setup/nested/action.yml": "nested\n",
+		"local/action.yml":        "ignored\n",
+		"nested/action.yml":       "in a nested repository\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("init", "-q", "nested")
+	// Tracked but deleted from the worktree: not a file
+	if err := os.MkdirAll(filepath.Join(root, "gone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "gone", "action.yml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "gone/action.yml")
+	if err := os.RemoveAll(filepath.Join(root, "gone")); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := func(files config.Files) *config.Config {
+		return &config.Config{Documents: config.Documents{Dir: "docs"}, Files: files}
+	}
+	in, err := Build(root, cfg(config.Files{"*/action.yml", "*/action.yaml", "action.yml", "*", "nested", "nested/"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(in); err != nil {
+		t.Fatal(err)
+	}
+	want := []File{
+		{Path: ".gitignore", Name: ".gitignore", Dir: "."},
+		{Path: "action.yml", Name: "action.yml", Dir: "."},
+		{Path: "build/action.yml", Name: "action.yml", Dir: "build"},
+		{Path: "deploy/action.yaml", Name: "action.yaml", Dir: "deploy"},
+	}
+	if !reflect.DeepEqual(in.Files, want) {
+		t.Errorf("files = %#v, want %#v", in.Files, want)
+	}
+
+	if in, err := Build(root, cfg(nil)); err != nil || in.Files == nil || len(in.Files) != 0 {
+		t.Errorf("without files: %#v, %v; want none", in.Files, err)
+	}
+	if _, err := Build(root, cfg(config.Files{"*/action.json", "local/*"})); err == nil || !strings.Contains(err.Error(), "files: no files match */action.json, local/*") {
+		t.Errorf("error = %v, want no files match", err)
+	}
+}

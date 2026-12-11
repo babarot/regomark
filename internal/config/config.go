@@ -34,9 +34,42 @@ type Config struct {
 	// Exclude are the documents not to check, as patterns (see package
 	// glob) against their root-relative paths.
 	Exclude []string `yaml:"exclude"`
+	// Files are the files of any kind whose paths the policies see, as
+	// patterns (see package glob) against their root-relative paths. It is
+	// nil when the configuration does not set it.
+	Files Files `yaml:"files"`
 	// Judge is how to ask the policies' questions. It never turns judging
 	// on: only the user does, with a flag or REGOMARK_JUDGE.
 	Judge Judge `yaml:"judge"`
+}
+
+// Files is the files key: a list of patterns, or one pattern as a string.
+type Files []string
+
+// UnmarshalYAML takes either a string or a list of strings.
+func (f *Files) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		var s string
+		if err := n.Decode(&s); err != nil {
+			return err
+		}
+		*f = Files{s}
+		return nil
+	case yaml.SequenceNode:
+		ps := []string{}
+		if err := n.Decode(&ps); err != nil {
+			return err
+		}
+		*f = ps
+		return nil
+	}
+	return fmt.Errorf("line %d: files: must be a pattern or a list of patterns", n.Line)
+}
+
+// String is how messages name the files: the patterns separated by commas.
+func (f Files) String() string {
+	return strings.Join(f, ", ")
 }
 
 // Documents is the documents key: a directory, whose *.md files right in it
@@ -167,8 +200,38 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("exclude: %q is not a valid pattern", p))
 		}
 	}
+	errs = append(errs, c.Files.validate()...)
 	errs = append(errs, c.Judge.validate()...)
 	return errors.Join(errs...)
+}
+
+// validate checks every pattern, and cleans them. Files left unset is valid;
+// set to an empty list is not, as it would match nothing.
+func (f Files) validate() []error {
+	if f == nil {
+		return nil
+	}
+	if len(f) == 0 {
+		return []error{errors.New("files: must have a pattern")}
+	}
+	var errs []error
+	for i, pat := range f {
+		if pat == "" {
+			errs = append(errs, errors.New("files: an entry is empty"))
+			continue
+		}
+		p, err := rootRelative(pat)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("files: %w", err))
+			continue
+		}
+		if glob.Validate(p) != nil {
+			errs = append(errs, fmt.Errorf("files: %q is not a valid pattern", pat))
+			continue
+		}
+		f[i] = p
+	}
+	return errs
 }
 
 // validate checks the directory or every pattern, and cleans them.
