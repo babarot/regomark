@@ -46,7 +46,7 @@ policy: .regomark/policy     # the directory of the rego policies
 entrypoint: adr              # the package of deny and warn (data.adr)
 skip_rules: []               # rule IDs whose violations are dropped
 exclude: []                  # documents not to check, as patterns (docs/adr/000-*.md)
-files: []                    # files of any kind whose paths the policies see, as patterns; optional
+files: ["*/action.yml"]      # files of any kind whose paths the policies see, as patterns; optional
 judge:                       # how to ask the policies' questions; optional
   command: [sh, -c, 'claude -p --output-format json --model sonnet --tools "" --json-schema "$REGOMARK_ANSWER_SCHEMA"']
   parallel: 4                # commands at once
