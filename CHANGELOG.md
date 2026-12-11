@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.6.0](https://github.com/babarot/regomark/compare/v0.5.0...v0.6.0) - 2026-12-11
+### New Features
+- Pass the paths of files of any kind to the policies by @babarot in https://github.com/babarot/regomark/pull/29
+
 ## [v0.5.0](https://github.com/babarot/regomark/compare/v0.4.0...v0.5.0) - 2026-11-25
 ### New Features
 - Add --format sarif to check by @babarot in https://github.com/babarot/regomark/pull/23
