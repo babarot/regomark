@@ -22,7 +22,11 @@ func Build(root string, cfg *config.Config) (*Input, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &Input{SchemaVersion: SchemaVersion, Root: ".", Documents: []Document{}, Judgments: []Judgment{}, Sources: map[string][]byte{}}
+	files, err := files(root, cfg.Files)
+	if err != nil {
+		return nil, err
+	}
+	in := &Input{SchemaVersion: SchemaVersion, Root: ".", Documents: []Document{}, Files: files, Judgments: []Judgment{}, Sources: map[string][]byte{}}
 	for _, p := range paths {
 		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
 		if err != nil {
@@ -127,6 +131,47 @@ func matchingPaths(root string, patterns []string) ([]string, error) {
 	// An unmerged file is listed once per stage
 	slices.Sort(paths)
 	return slices.Compact(paths), nil
+}
+
+// files returns the files that match one of the patterns, of any kind, sorted
+// by path: what git lists (so nothing it ignores) and the worktree has, as
+// for the documents. A directory, such as a submodule that git lists as one entry, is
+// not a file. With no patterns, it returns none; with patterns that match
+// nothing, an error, so that a misspelled pattern does not leave the rules
+// that read the files silently passing.
+func files(root string, patterns config.Files) ([]File, error) {
+	files := []File{}
+	if patterns == nil {
+		return files, nil
+	}
+	listed, err := gitrepo.Files(root)
+	if err != nil {
+		return nil, fmt.Errorf("files: %w", err)
+	}
+	var paths []string
+	for _, f := range listed {
+		if !slices.ContainsFunc(patterns, func(pat string) bool { return glob.Match(pat, f) }) {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(f)))
+		if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("files: %s: %w", f, unwrapPath(err))
+		}
+		paths = append(paths, f)
+	}
+	slices.Sort(paths)
+	// An unmerged file is listed once per stage
+	paths = slices.Compact(paths)
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("files: no files match %s", patterns)
+	}
+	for _, p := range paths {
+		files = append(files, File{Path: p, Name: path.Base(p), Dir: path.Dir(p)})
+	}
+	return files, nil
 }
 
 func isMarkdown(name string) bool {

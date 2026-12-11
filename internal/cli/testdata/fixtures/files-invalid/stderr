@@ -1,0 +1,3 @@
+regomark: config: .regomark.yaml: files: "../outside/*": must be inside the repository
+files: "[a" is not a valid pattern
+files: an entry is empty

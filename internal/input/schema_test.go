@@ -11,7 +11,7 @@ func valid() *Input {
 		Path: "a.md", Name: "a.md", Meta: map[string]any{"title": "A"},
 		Blocks: []Block{{Kind: "heading", Level: 1, Line: 1, EndLine: 1, Text: "A"}},
 		Links:  []Link{{Dest: "b.md", Text: "b", Line: 1, Target: "b.md", Kind: KindMissing}},
-	}}, Judgments: []Judgment{{ID: "q", Path: "a.md", Line: 1, Status: StatusNotRun}}}
+	}}, Files: []File{{Path: "x/action.yml", Name: "action.yml", Dir: "x"}}, Judgments: []Judgment{{ID: "q", Path: "a.md", Line: 1, Status: StatusNotRun}}}
 }
 
 func TestSchemaHasNoReferences(t *testing.T) {

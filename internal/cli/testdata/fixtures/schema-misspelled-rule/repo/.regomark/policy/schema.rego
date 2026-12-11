@@ -1,6 +1,6 @@
 package docs
 
-schema_version := 3
+schema_version := 4
 
 rule_ids := {"HEADING", "LINK", "BROKEN"}
 

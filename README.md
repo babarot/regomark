@@ -46,6 +46,7 @@ policy: .regomark/policy     # the directory of the rego policies
 entrypoint: adr              # the package of deny and warn (data.adr)
 skip_rules: []               # rule IDs whose violations are dropped
 exclude: []                  # documents not to check, as patterns (docs/adr/000-*.md)
+files: []                    # files of any kind whose paths the policies see, as patterns; optional
 judge:                       # how to ask the policies' questions; optional
   command: [sh, -c, 'claude -p --output-format json --model sonnet --tools "" --json-schema "$REGOMARK_ANSWER_SCHEMA"']
   parallel: 4                # commands at once
@@ -65,6 +66,14 @@ documents:
 
 Only `.md` files are documents, so a pattern that names anything else matches nothing. A single string with `*`, `?` or `[` in it is one pattern. Patterns look only at the files git lists (`git ls-files --cached --others --exclude-standard`), so not inside what git ignores, `.git`, or a nested repository such as a submodule. `exclude` takes the same patterns.
 
+`files` lists files of any kind, not only Markdown, so that a policy can check that the documents keep up with the repository: that every directory with an `action.yml` has a README, or that an index lists every one of them. It is a list of patterns, or one pattern as a string, in the syntax of `documents`, and looks at the same files git lists; `exclude` does not apply to it, so a policy filters the files itself. regomark reads only their paths, never what is in them. Without `files`, the input has none; with patterns that match no file at all, the check exits 2, so that a misspelled pattern does not leave the rules that read the files passing unnoticed.
+
+```yaml
+files:
+  - "*/action.yml"
+  - "*/action.yaml"
+```
+
 An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2.
 
 ### Policies
@@ -82,7 +91,7 @@ regomark loads every `.rego` file under the policy directory except `*_test.rego
 ```rego
 package adr
 
-schema_version := 3
+schema_version := 4
 
 rule_ids := {"ADR001"}
 
@@ -98,7 +107,7 @@ The input is validated against a JSON Schema generated from regomark's types bef
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "root": ".",
   "documents": [
     {
@@ -114,6 +123,9 @@ The input is validated against a JSON Schema generated from regomark's types bef
       ]
     }
   ],
+  "files": [
+    {"path": "deploy-cloud-run/action.yml", "name": "action.yml", "dir": "deploy-cloud-run"}
+  ],
   "judgments": [
     {"id": "spec-detail", "path": "docs/adr/001-a.md", "line": 12, "status": "ok",
      "verdict": "yes", "reason": "It names cache.Store.", "evidence_line": 16, "error": ""}
@@ -123,6 +135,7 @@ The input is validated against a JSON Schema generated from regomark's types bef
 
 - `meta` is the YAML front matter of the document, and `{}` when it has none, so a policy can test `doc.meta.title` without guarding against it being undefined. Front matter is the lines from a first line that is exactly `---` (after a UTF-8 BOM, if any) to the next line that is exactly `---` or `...`; without that closing line, the document has none. It must be a mapping, and is read as JSON: a timestamp becomes a string, a date as written and a date with a time in RFC 3339. Front matter that is not valid YAML or not a mapping exits 2. It is not Markdown, so no block or link comes from it, and the lines after it keep their numbers; a rule about the front matter reports line 1.
 - `blocks` are the top-level blocks in document order. `kind` is one of `heading`, `paragraph`, `code`, `list`, `quote`, `html`, `rule` and `table`; `line` is where the block starts (the opening fence for fenced code) and `end_line` where it ends (its last child and a closing fence included, blank lines after it not); `text` is plain text with code spans in backquotes and a line break where a source line or a block ends, so its lines do not always match the source's (code and HTML blocks are as they are); `level` is set for headings and `lang` for fenced code.
+- `files` are the files `files` names, sorted by path, with `dir`, the directory a file is in (`.` at the repository root). A rule about a document that should exist and does not cannot report that document; report the file it should be about, such as `deploy-cloud-run/action.yml` at line 1, or the document to fix, such as the index that should list it.
 - `judgments` are the answers to the questions, sorted by path, id and line, with the question's `id`, `path` and `line`. `status` is `ok` for an answer, `not_run` when the question was not asked, `provider_failed` when asking failed and `invalid_answer` for an answer not shaped as one. With `ok`, `verdict` is `yes` or `no`, `reason` says why, and `evidence_line` is the line a `yes` rests on; `error` says what went wrong otherwise. Unused fields are empty or 0.
 - `links` are every link in the document, reference-style links and autolinks included. `target` is the root-relative path the link points to: the destination without its fragment and query, percent-decoded, relative to the document (or to the repository root when it starts with `/`), and cleaned. `kind` is `file` or `dir` for what exists in the worktree, `missing` for what does not or what git ignores (it would not exist in a fresh clone), `outside` for a target out of the repository, and `external` for a destination with a scheme or only a fragment (`target` is then empty). A path is matched with its case as written, so a case-insensitive file system does not hide a broken link.
 

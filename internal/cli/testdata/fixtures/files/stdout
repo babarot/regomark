@@ -1,0 +1,6 @@
+action.yml:1: warning: [FILE] action.yml in .
+build-image/action.yml:1: warning: [FILE] action.yml in build-image
+deploy-cloud-run/action.yaml:1: [README] deploy-cloud-run has no README.md
+deploy-cloud-run/action.yaml:1: warning: [FILE] action.yaml in deploy-cloud-run
+docs/index.md:1: warning: [HEADING] h1 Actions
+docs/index.md:3: warning: [LINK] file ../build-image/README.md -> build-image/README.md
