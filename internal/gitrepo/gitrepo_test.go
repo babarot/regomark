@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -88,6 +89,43 @@ func TestIgnored(t *testing.T) {
 	none, err := Ignored(root, []string{"a b.md"})
 	if err != nil || len(none) != 0 {
 		t.Errorf("Ignored = %v, %v; want none", none, err)
+	}
+}
+
+// git check-ignore refuses a path beyond a symbolic link or in a submodule,
+// which a link in a document can point to
+func TestIgnoredBeyondBoundary(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	writeFile(t, filepath.Join(root, ".gitignore"), "/old\nvendor/\n")
+	writeFile(t, filepath.Join(root, "v2", "index.md"), "x")
+	for link, dir := range map[string]string{"latest": "v2", "old": "v2"} {
+		if err := os.Symlink(dir, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A submodule as the index records it, and an untracked repository in an
+	// ignored directory
+	writeFile(t, filepath.Join(root, "sub", "README.md"), "x")
+	run(t, filepath.Join(root, "sub"), "init", "-q")
+	run(t, root, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("a", 40)+",sub")
+	// A submodule not initialized, as in a clone without --recurse-submodules
+	if err := os.MkdirAll(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, root, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("b", 40)+",empty")
+	writeFile(t, filepath.Join(root, "vendor", "lib", "README.md"), "x")
+	run(t, filepath.Join(root, "vendor", "lib"), "init", "-q")
+	run(t, root, "add", ".gitignore", "latest", "v2")
+
+	got, err := Ignored(root, []string{"latest/index.md", "old/index.md", "old", "sub/README.md", "empty/README.md", "vendor/lib/README.md", "v2/index.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"old/index.md": true, "old": true, "vendor/lib/README.md": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Ignored = %v, want %v", got, want)
 	}
 }
 
