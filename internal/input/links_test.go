@@ -18,6 +18,11 @@ func TestResolve(t *testing.T) {
 		{"my%20file.md", "docs/adr/my file.md", false},
 		{"a%23b.md#c", "docs/adr/a#b.md", false},
 		{"100%.md", "docs/adr/100%.md", false},
+		{`my\_file.md`, "docs/adr/my_file.md", false},
+		{"a&amp;b.md", "docs/adr/a&b.md", false},
+		{"a&#95;b.md", "docs/adr/a_b.md", false},
+		{`a\#b.md`, "docs/adr/a", false}, // a "#" once unescaped starts the fragment
+		{`a\b.md`, `docs/adr/a\b.md`, false},
 		{"", "docs/adr/a.md", false},
 		{"?x=1", "docs/adr/a.md", false},
 		{"../../../x.md", "../x.md", false},
