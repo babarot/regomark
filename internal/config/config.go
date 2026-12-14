@@ -195,10 +195,22 @@ func (c *Config) validate() error {
 			errs = append(errs, errors.New("skip_rules: an entry is empty"))
 		}
 	}
-	for _, p := range c.Exclude {
-		if p == "" || glob.Validate(p) != nil {
-			errs = append(errs, fmt.Errorf("exclude: %q is not a valid pattern", p))
+	// Cleaned as documents are, since the paths they match are clean
+	for i, pat := range c.Exclude {
+		if pat == "" {
+			errs = append(errs, errors.New("exclude: an entry is empty"))
+			continue
 		}
+		p, err := rootRelative(pat)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("exclude: %w", err))
+			continue
+		}
+		if glob.Validate(p) != nil {
+			errs = append(errs, fmt.Errorf("exclude: %q is not a valid pattern", pat))
+			continue
+		}
+		c.Exclude[i] = p
 	}
 	errs = append(errs, c.Files.validate()...)
 	errs = append(errs, c.Judge.validate()...)
