@@ -22,7 +22,8 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.Table))
 // not Markdown, and the lines after it keep their numbers. The links are not
 // resolved: Target and Kind are left empty.
 func Parse(src []byte) ([]Block, []Link, map[string]any, error) {
-	src, meta, err := splitFrontMatter(src)
+	// goldmark would take a byte order mark as text of the first line
+	src, meta, err := splitFrontMatter(bytes.TrimPrefix(src, bom))
 	if err != nil {
 		return nil, nil, nil, err
 	}
