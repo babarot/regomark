@@ -43,6 +43,10 @@ func TestParseErrors(t *testing.T) {
 		{"backslash", "documents: docs\\adr\npolicy: policy\nentrypoint: adr\n", "use forward slashes"},
 		{"bad pattern", base + "exclude: ['[']\n", "is not a valid pattern"},
 		{"bad recursive pattern", base + "exclude: ['**/[']\n", "is not a valid pattern"},
+		{"exclude empty pattern", base + "exclude: ['']\n", "exclude: an entry is empty"},
+		{"exclude absolute pattern", base + "exclude: ['/a.md']\n", `exclude: "/a.md": must be relative to the repository root`},
+		{"exclude pattern outside", base + "exclude: ['../a.md']\n", `exclude: "../a.md": must be inside the repository`},
+		{"exclude backslash", base + "exclude: ['docs\\a.md']\n", "exclude: \"docs\\\\a.md\": use forward slashes"},
 		{"documents not a string or list", "documents: {a: b}\npolicy: policy\nentrypoint: adr\n", "documents: must be a directory or a list of patterns"},
 		{"documents empty list", "documents: []\npolicy: policy\nentrypoint: adr\n", "documents: must be set"},
 		{"documents empty pattern", "documents: ['**/*.md', '']\npolicy: policy\nentrypoint: adr\n", "documents: an entry is empty"},
@@ -137,6 +141,17 @@ func TestExcluded(t *testing.T) {
 		if got := c.Excluded(p); got != want {
 			t.Errorf("Excluded(%q) = %v, want %v", p, got, want)
 		}
+	}
+}
+
+// The paths exclude matches are clean, so its patterns are cleaned too
+func TestParseExcludeCleaned(t *testing.T) {
+	c, err := Parse([]byte("documents: docs\npolicy: policy\nentrypoint: adr\nexclude: [./docs/draft.md, 'docs/x/../000-*.md']\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Excluded("docs/draft.md") || !c.Excluded("docs/000-a.md") {
+		t.Errorf("exclude = %q, want the patterns cleaned", c.Exclude)
 	}
 }
 
