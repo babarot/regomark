@@ -2,6 +2,7 @@ package input
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -132,5 +133,19 @@ func TestParseEmpty(t *testing.T) {
 	}
 	if blocks == nil || links == nil || len(blocks) != 0 || len(links) != 0 {
 		t.Errorf("Parse(nil) = %#v, %#v; want empty, non-nil slices", blocks, links)
+	}
+}
+
+// A byte order mark is not text of the first line, with front matter or
+// without
+func TestParseBOM(t *testing.T) {
+	for _, src := range []string{"\xef\xbb\xbf# Title\n", "\xef\xbb\xbf```sh\nls\n```\n"} {
+		blocks, _, _, err := Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(blocks) != 1 || blocks[0].Line != 1 || strings.Contains(blocks[0].Text, string(bom)) || blocks[0].Kind == "paragraph" {
+			t.Errorf("Parse(%q) = %#v; want one block at line 1 that is not a paragraph, without the mark", src, blocks)
+		}
 	}
 }

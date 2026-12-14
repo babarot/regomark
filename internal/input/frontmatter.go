@@ -21,8 +21,7 @@ var bom = []byte("\xef\xbb\xbf")
 // matter as an object, empty when there is none.
 func splitFrontMatter(src []byte) ([]byte, map[string]any, error) {
 	meta := map[string]any{}
-	rest := bytes.TrimPrefix(src, bom)
-	first, rest, ok := cutLine(rest)
+	first, rest, ok := cutLine(src)
 	if !ok || !bytes.Equal(first, []byte("---")) {
 		return src, meta, nil
 	}
