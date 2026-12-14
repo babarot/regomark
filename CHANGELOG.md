@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.6.1](https://github.com/babarot/regomark/compare/v0.6.0...v0.6.1) - 2026-12-14
+### Bug fixes
+- Build with OPA 1.23.2 for the fix of GHSA-3286-9922-cjp3 by @babarot in https://github.com/babarot/regomark/pull/33
+- Resolve links through a symbolic link or into a submodule by @babarot in https://github.com/babarot/regomark/pull/34
+
 ## [v0.6.0](https://github.com/babarot/regomark/compare/v0.5.0...v0.6.0) - 2026-12-11
 ### New Features
 - Pass the paths of files of any kind to the policies by @babarot in https://github.com/babarot/regomark/pull/29
