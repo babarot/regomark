@@ -57,6 +57,10 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # For the build provenance attestation: id-token to get the Sigstore
+      # signing certificate, attestations to store the attestation
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -79,3 +83,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUR_GITHUB_TOKEN: ${{ secrets.NUR_GITHUB_TOKEN }}
+      # Users check with gh attestation verify that an archive was built by
+      # this workflow, not swapped in the release afterwards (see the README)
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*_checksums.txt

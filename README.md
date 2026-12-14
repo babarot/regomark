@@ -351,6 +351,19 @@ and `--judgments` reads
 
 A key comes from what its question sends, so an answer written before a document or a policy changed matches no question. A question with no answer is `provider_failed`; an answer that matches nothing is reported on standard error and dropped. Answers from a file are checked like any other, and not cached. A judge that answers many questions in one run judges each with the others in view, which a command run per question does not; measure how well it judges where it will run.
 
+## Verifying a release
+
+Each archive of a release, and its checksums file, comes with a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) made by the release workflow. Check that an archive you downloaded was built by that workflow from this repository with the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify):
+
+```bash
+gh attestation verify regomark_linux_amd64.tar.gz \
+  --repo babarot/regomark \
+  --signer-workflow babarot/regomark/.github/workflows/release.yaml \
+  --source-ref refs/heads/main
+```
+
+A checksum taken from the same release only shows that the download matches that release; the attestation also shows where the archive was built, so it catches an archive replaced in the release afterwards. Releases before the first one with attestations have none.
+
 ## Development
 
 ```bash
