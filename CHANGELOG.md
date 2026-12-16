@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.6.2](https://github.com/babarot/regomark/compare/v0.6.1...v0.6.2) - 2026-12-16
+### Bug fixes
+- Read a document that starts with a byte order mark by @babarot in https://github.com/babarot/regomark/pull/35
+- Resolve backslash escapes and character references in link targets by @babarot in https://github.com/babarot/regomark/pull/36
+- Clean exclude patterns as documents patterns are by @babarot in https://github.com/babarot/regomark/pull/38
+
 ## [v0.6.1](https://github.com/babarot/regomark/compare/v0.6.0...v0.6.1) - 2026-12-14
 ### Bug fixes
 - Build with OPA 1.23.2 for the fix of GHSA-3286-9922-cjp3 by @babarot in https://github.com/babarot/regomark/pull/33
