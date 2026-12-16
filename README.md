@@ -362,7 +362,7 @@ gh attestation verify regomark_linux_amd64.tar.gz \
   --source-ref refs/heads/main
 ```
 
-A checksum taken from the same release only shows that the download matches that release; the attestation also shows where the archive was built, so it catches an archive replaced in the release afterwards. Releases before the first one with attestations have none.
+A checksum taken from the same release only shows that the download matches that release; the attestation also shows that the archive was built by this repository's release workflow, not uploaded from somewhere else. Releases before the first one with attestations have none.
 
 ## Development
 
