@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.6.3](https://github.com/babarot/regomark/compare/v0.6.2...v0.6.3) - 2026-12-16
+### Bug fixes
+- Build with goldmark 1.8.8 by @babarot in https://github.com/babarot/regomark/pull/40
+
 ## [v0.6.2](https://github.com/babarot/regomark/compare/v0.6.1...v0.6.2) - 2026-12-16
 ### Bug fixes
 - Read a document that starts with a byte order mark by @babarot in https://github.com/babarot/regomark/pull/35
