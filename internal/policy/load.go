@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 
@@ -24,6 +25,9 @@ type Set struct {
 	// compiled is the modules compiled with neither option. Its errors are
 	// left for the evaluation to report
 	compiled *ast.Compiler
+	// limit is what LimitEval set, and left what the evaluations so far have
+	// not used up of it
+	limit, left time.Duration
 }
 
 // module is a parsed policy file with where it sits in the policy directory.

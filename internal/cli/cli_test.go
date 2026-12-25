@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -26,8 +27,9 @@ func isolateGit(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	// Nor may the user's choice to judge
+	// Nor may what the user chose for regomark itself
 	t.Setenv("REGOMARK_JUDGE", "")
+	t.Setenv(evalTimeoutEnv, "")
 }
 
 // TestFixtures runs regomark on each directory in testdata/fixtures:
@@ -219,6 +221,50 @@ func TestRunInterrupted(t *testing.T) {
 			}
 			if stderr.String() != "regomark: interrupted\n" {
 				t.Errorf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestEvalTimeout(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "base"), root)
+	copyTree(t, filepath.Join("testdata", "fixtures", "policy-dangling-rego", "repo", "docs"), filepath.Join(root, "docs"))
+	git(t, root, "init", "-q")
+	const (
+		timedOut = "regomark: evaluating the policies took longer than 1ns, the limit set with --eval-timeout or REGOMARK_EVAL_TIMEOUT\n"
+		badFlag  = "regomark: --eval-timeout: %q is not a positive duration such as 30s\n"
+		badEnv   = "regomark: REGOMARK_EVAL_TIMEOUT is %q; set it to a positive duration such as 30s, or unset it\n"
+	)
+	for name, tt := range map[string]struct {
+		flag []string
+		env  string
+		want string // standard error, with exit code 2, or none
+	}{
+		"none":              {},
+		"flag":              {flag: []string{"--eval-timeout", "1ns"}, want: timedOut},
+		"environment":       {env: "1ns", want: timedOut},
+		"flag over a limit": {flag: []string{"--eval-timeout", "1h"}, env: "1ns"},
+		"flag over a typo":  {flag: []string{"--eval-timeout=1h"}, env: "x"},
+		"no unit":           {flag: []string{"--eval-timeout", "5"}, want: fmt.Sprintf(badFlag, "5")},
+		"zero":              {flag: []string{"--eval-timeout", "0s"}, want: fmt.Sprintf(badFlag, "0s")},
+		"negative":          {flag: []string{"--eval-timeout", "-1s"}, want: fmt.Sprintf(badFlag, "-1s")},
+		"empty":             {flag: []string{"--eval-timeout", ""}, want: fmt.Sprintf(badFlag, "")},
+		"bad environment":   {env: "0s", want: fmt.Sprintf(badEnv, "0s")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(evalTimeoutEnv, tt.env)
+			for _, command := range []string{"check", "dump", "questions"} {
+				want := tt.want
+				if command == "dump" && want == timedOut {
+					want = "" // it evaluates nothing without a judge
+				}
+				var stdout, stderr bytes.Buffer
+				code := Run(context.Background(), append([]string{command}, tt.flag...), root, &stdout, &stderr)
+				if (code == ExitError) != (want != "") || stderr.String() != want {
+					t.Errorf("%s: exit code %d, stderr %q; want %q", command, code, stderr.String(), want)
+				}
 			}
 		})
 	}
