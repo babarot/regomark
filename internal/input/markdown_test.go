@@ -127,6 +127,35 @@ func TestParseLinks(t *testing.T) {
 	}
 }
 
+// TestParseNotLinks pins what README.md says is not in links, and what it says
+// stays in the text.
+func TestParseNotLinks(t *testing.T) {
+	tests := []struct{ name, src, text string }{
+		{"image", "![alt](a.png)", "alt"},
+		{"bare URL", "https://example.com and www.example.com", "https://example.com and www.example.com"},
+		{"HTML link", `an <a href="a.md">anchor</a>`, "an anchor"},
+		{"HTML image", `an <img src="a.png"> image`, "an  image"},
+		{"unused definition", "text\n\n[unused]: a.md", "text"},
+		{"task list", "- [ ] task", "[ ] task"},
+		{"strikethrough", "~~old~~", "~~old~~"},
+		{"alert", "> [!NOTE]\n> text", "[!NOTE]\ntext"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			blocks, links, _, err := Parse([]byte(tt.src + "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(links) != 0 {
+				t.Errorf("links = %+v, want none", links)
+			}
+			if len(blocks) != 1 || blocks[0].Text != tt.text {
+				t.Errorf("blocks = %+v, want one with the text %q", blocks, tt.text)
+			}
+		})
+	}
+}
+
 func TestParseEmpty(t *testing.T) {
 	blocks, links, _, err := Parse(nil)
 	if err != nil {

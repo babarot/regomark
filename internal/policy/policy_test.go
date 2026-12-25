@@ -326,6 +326,45 @@ func TestEvalErrors(t *testing.T) {
 	}
 }
 
+// TestInputTypeCheckReach pins how far README.md says the type check of the
+// input fields goes. When OPA comes to check more, README.md is to follow.
+func TestInputTypeCheckReach(t *testing.T) {
+	tests := []struct {
+		name, cond string
+		checked    bool
+	}{
+		{"followed from input", `some b in doc.blocks; b.knd == "heading"`, true},
+		{"argument of a function", `some b in doc.blocks; is_heading(b)`, false},
+		{"variable of every", `every b in doc.blocks { b.knd == "heading" }`, false},
+		{"key of meta", `doc.meta.staus == "accepted"`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rules := "package docs\n\ndeny contains {\"rule\": \"A\", \"path\": doc.path, \"line\": 1, \"message\": \"m\"} if {\n\tsome doc in input.documents\n\t" + tt.cond + "\n}\n"
+			if strings.Contains(tt.cond, "is_heading") {
+				rules += "\nis_heading(b) if b.knd == \"heading\"\n"
+			}
+			set, err := Load(write(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules}), "policy", "docs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := set.Eval(context.Background(), newInput(t), nil, &bytes.Buffer{})
+			if tt.checked {
+				if err == nil || !strings.Contains(err.Error(), "undefined ref") {
+					t.Errorf("error = %v, want an undefined ref", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Violations) != 0 {
+				t.Errorf("violations = %+v, want none", res.Violations)
+			}
+		})
+	}
+}
+
 func TestSort(t *testing.T) {
 	vs := []Violation{
 		{Rule: "B", Severity: Warn, Path: "b.md", Line: 1, Message: "m"},
