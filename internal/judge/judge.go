@@ -44,7 +44,7 @@ type Stats struct {
 // Run asks every question about the documents in sources and returns the
 // judgments in the order of the questions. A question the command cannot
 // answer gets a judgment saying why; Run fails only when a question does
-// not fit its source.
+// not fit its source, or when ctx is canceled, which stops the commands.
 func (j *Judge) Run(ctx context.Context, qs []policy.Question, sources map[string][]byte) ([]input.Judgment, Stats, error) {
 	type job struct {
 		prompt string
@@ -103,6 +103,9 @@ func (j *Judge) Run(ctx context.Context, qs []policy.Question, sources map[strin
 		}(i, key)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, stats, err
+	}
 	return judgments, stats, nil
 }
 
@@ -125,7 +128,14 @@ func (j *Judge) ask(ctx context.Context, prompt string, sent []int) (Answer, str
 	// A child that keeps the output open must not hold the run past the
 	// timeout
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		// cmd stops watching ctx when the command itself ends, while such a
+		// child may still run
+		stop := context.AfterFunc(ctx, func() { _ = cmd.Cancel() })
+		err = cmd.Wait()
+		stop()
+	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Answer{}, input.StatusFailed, fmt.Errorf("timed out after %s", j.Timeout)

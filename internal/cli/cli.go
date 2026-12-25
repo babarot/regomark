@@ -25,9 +25,10 @@ import (
 
 // Exit codes.
 const (
-	ExitOK    = 0 // no deny
-	ExitDeny  = 1 // at least one deny
-	ExitError = 2 // the check could not be done
+	ExitOK          = 0   // no deny
+	ExitDeny        = 1   // at least one deny
+	ExitError       = 2   // the check could not be done
+	ExitInterrupted = 130 // SIGINT or SIGTERM stopped it; no results are printed
 )
 
 const usage = `Usage:
@@ -38,6 +39,7 @@ const usage = `Usage:
 
 check evaluates the policies against the documents and reports the
 violations; it exits 1 if any is a deny, and 2 if the check cannot be done.
+Interrupted by SIGINT or SIGTERM, every command exits 130 without results.
 With --judge, or REGOMARK_JUDGE=on in the environment, it asks the policies'
 questions with judge.command; --no-judge does not, whatever the environment.
 With --judgments, it takes the answers from FILE instead.
@@ -51,7 +53,8 @@ so regomark gives the same result from any directory in it.
 `
 
 // Run runs regomark with the arguments (without the program name) in the
-// directory dir, and returns the exit code.
+// directory dir, and returns the exit code. Once ctx is canceled, it stops
+// without printing results.
 func Run(ctx context.Context, args []string, dir string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -90,6 +93,10 @@ func Run(ctx context.Context, args []string, dir string, stdout, stderr io.Write
 	case errors.Is(err, errUsage):
 		fmt.Fprint(stderr, usage)
 		return ExitError
+	case ctx.Err() != nil:
+		// err only says what the interruption stopped
+		fmt.Fprintln(stderr, "regomark: interrupted")
+		return ExitInterrupted
 	default:
 		fmt.Fprintf(stderr, "regomark: %v\n", err)
 		return ExitError
@@ -229,6 +236,9 @@ func check(ctx context.Context, args []string, dir string, stdout, stderr io.Wri
 		return false, err
 	}
 	if err := res.Skip(cfg.SkipRules); err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if err := report.Write(colored(stdout), *format, res.RuleIDs, res.Violations, width); err != nil {
@@ -447,6 +457,9 @@ func dump(ctx context.Context, args []string, dir string, stdout, stderr io.Writ
 			return err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return writeJSON(stdout, in)
 }
 
@@ -472,6 +485,9 @@ func questions(ctx context.Context, args []string, dir string, stdout, stderr io
 	}
 	out, err := judge.Export(qs, in.Sources)
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return writeJSON(stdout, out)
