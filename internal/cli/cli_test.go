@@ -197,3 +197,59 @@ func TestRunCommands(t *testing.T) {
 		})
 	}
 }
+
+// TestConfigSymlink checks that the configuration regomark finds by itself
+// must be in the repository, and that one the user names may be anywhere.
+func TestConfigSymlink(t *testing.T) {
+	isolateGit(t)
+	const hint = "; a file given with --config may be anywhere\n"
+	outside := "regomark: config: .regomark.yaml resolves to a path outside the repository" + hint
+	for name, tt := range map[string]struct {
+		target string // of .regomark.yaml; OUT is a directory outside
+		args   []string
+		want   string // standard error, with exit code 2, or none
+	}{
+		"outside":             {target: "OUT/config.yaml", want: outside},
+		"outside, a secret":   {target: "OUT/secret", want: outside},
+		"outside, not there":  {target: "OUT/gone.yaml", want: outside},
+		"in .git":             {target: ".git/config.yaml", want: "regomark: config: .regomark.yaml resolves to a path in .git" + hint},
+		"broken":              {target: "gone.yaml", want: "regomark: config: .regomark.yaml does not exist\n"},
+		"inside":              {target: "real.yaml"},
+		"named, a link":       {target: "OUT/config.yaml", args: []string{"--config", ".regomark.yaml"}},
+		"named, with one =":   {target: "OUT/config.yaml", args: []string{"-config=.regomark.yaml"}},
+		"named, in .git":      {target: ".git/config.yaml", args: []string{"--config", ".regomark.yaml"}},
+		"named, not the link": {target: "OUT/secret", args: []string{"--config", "real.yaml"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, out := t.TempDir(), t.TempDir()
+			copyTree(t, filepath.Join("testdata", "base"), root)
+			copyTree(t, filepath.Join("testdata", "fixtures", "policy-dangling-rego", "repo", "docs"), filepath.Join(root, "docs"))
+			git(t, root, "init", "-q")
+			def := filepath.Join(root, ".regomark.yaml")
+			cfg := read(t, def)
+			if err := os.Remove(def); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(root, "real.yaml"), cfg)
+			write(t, filepath.Join(root, ".git", "config.yaml"), cfg)
+			write(t, filepath.Join(out, "config.yaml"), cfg)
+			write(t, filepath.Join(out, "secret"), "s3cret: x\n")
+			if err := os.Symlink(strings.Replace(tt.target, "OUT", out, 1), def); err != nil {
+				t.Fatal(err)
+			}
+			for _, command := range []string{"check", "dump", "questions"} {
+				var stdout, stderr bytes.Buffer
+				code := Run(context.Background(), append([]string{command}, tt.args...), root, &stdout, &stderr)
+				if tt.want == "" {
+					if code == ExitError {
+						t.Errorf("%s: exit code %d: %s", command, code, stderr.String())
+					}
+					continue
+				}
+				if code != ExitError || stderr.String() != tt.want {
+					t.Errorf("%s: exit code %d, stderr %q; want %q", command, code, stderr.String(), tt.want)
+				}
+			}
+		})
+	}
+}

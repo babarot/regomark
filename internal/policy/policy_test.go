@@ -168,6 +168,64 @@ func TestLoadDanglingSymlink(t *testing.T) {
 	}
 }
 
+// TestLoadSymlinkOutOfReach checks that no policy is read from outside the
+// repository or from .git.
+func TestLoadSymlinkOutOfReach(t *testing.T) {
+	const rules = "package docs\ndeny contains 1 if false\n"
+	const (
+		outside = " resolves to a path outside the repository"
+		inGit   = " resolves to a path in .git"
+	)
+	for name, tt := range map[string]struct {
+		link, target string // OUT is a directory outside the repository
+		dir          string // default: policy
+		want         string // the error, or none
+	}{
+		"file outside":            {link: "policy/x.rego", target: "OUT/rules.rego", want: "policy/x.rego" + outside},
+		"file outside, not there": {link: "policy/x.rego", target: "OUT/gone.rego", want: "policy/x.rego" + outside},
+		"directory link outside":  {link: "policy/extra", target: "OUT", want: "policy/extra" + outside},
+		"other file outside":      {link: "policy/notes.txt", target: "OUT/rules.rego", want: "policy/notes.txt" + outside},
+		"file in .git":            {link: "policy/x.rego", target: "../.git/rules.rego", want: "policy/x.rego" + inGit},
+		"file inside":             {link: "policy/x.rego", target: "../shared/lib.rego"},
+		"policy outside":          {link: "link", target: "OUT", dir: "link", want: "link" + outside},
+		"policy in .git":          {link: "link", target: ".git", dir: "link", want: "link" + inGit},
+		"policy is .git":          {dir: ".git", want: ".git" + inGit},
+		"policy above .git":       {dir: ".", want: ".git/rules.rego" + inGit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := write(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
+			out := t.TempDir()
+			for _, p := range []string{filepath.Join(out, "rules.rego"), filepath.Join(root, ".git", "rules.rego"), filepath.Join(root, "shared", "lib.rego")} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(rules), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.link != "" {
+				if err := os.Symlink(strings.Replace(tt.target, "OUT", out, 1), filepath.Join(root, filepath.FromSlash(tt.link))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := tt.dir
+			if dir == "" {
+				dir = "policy"
+			}
+			_, err := Load(root, dir, "docs")
+			if tt.want == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if err == nil || err.Error() != "policy: "+tt.want {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestEval(t *testing.T) {
 	root := write(t, map[string]string{
 		"schema.rego": schemaRego,
