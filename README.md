@@ -6,6 +6,28 @@ regomark reads Markdown documents into JSON that keeps the line of every block a
 
 It is under development. The Windows binaries of a release are only built and vetted in CI; the tests run on Linux and macOS.
 
+## Install
+
+With Go:
+
+```bash
+go install github.com/babarot/regomark@latest
+```
+
+With Nix, on Linux and macOS, from [babarot/nur-packages](https://github.com/babarot/nur-packages):
+
+```bash
+nix run github:babarot/nur-packages#regomark -- --version
+```
+
+Or take the binary from a [release](https://github.com/babarot/regomark/releases/latest), whose archives are `regomark_<os>_<arch>.tar.gz` for `linux`, `darwin` and `windows` on `amd64` and `arm64`. This leaves it in the current directory:
+
+```bash
+curl -fsSL https://github.com/babarot/regomark/releases/latest/download/regomark_linux_amd64.tar.gz | tar -xzf - regomark
+```
+
+To check first where an archive was built, download it to a file and see [Verifying a release](#verifying-a-release).
+
 ## Usage
 
 ```
@@ -15,7 +37,7 @@ regomark questions [--config .regomark.yaml] [--eval-timeout DURATION]
 regomark --version
 ```
 
-- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid configuration, no documents, no policy, a policy that breaks the rules below, a violation or a question that is not shaped as one, a `deny` that reads the judgments, or policies that take longer to evaluate than `--eval-timeout` allows. Interrupted by Ctrl-C (SIGINT) or SIGTERM, `check`, `dump` and `questions` stop the running `judge.command`s, print no results and exit 130.
+- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid argument or configuration, no documents or one that cannot be read, no policy, a policy that breaks the rules below or fails to evaluate, a violation or a question that is not shaped as one, a `deny` that reads the judgments, more questions than `judge.max_questions` allows, a `--judgments` file that does not exist, policies that take longer to evaluate than `--eval-timeout` allows, or a directory that is not in a git repository. Interrupted by Ctrl-C (SIGINT) or SIGTERM, `check`, `dump` and `questions` stop the running `judge.command`s, print no results and exit 130.
 - `dump` prints the input the policies receive, as JSON, for writing policy tests. With `--judge` or `--judgments`, the judgments are in it; `REGOMARK_JUDGE` does not change what it prints.
 - `questions` prints the policies' questions with the prompts `judge.command` would get, as JSON, for a judge that answers them all at once. Questions that send the same prompt are printed once.
 - `--judge` asks the policies' questions (see [Judging what a document means](#judging-what-a-document-means)) with `judge.command`; `--no-judge` does not, even with `REGOMARK_JUDGE=on`; `--judgments FILE` takes the answers from a file instead.
@@ -76,7 +98,7 @@ files:
   - "*/action.yaml"
 ```
 
-An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2. A symbolic link to a file of the repository is read as a document (`CLAUDE.md` to `AGENTS.md`, for one); one that leads outside the repository, into `.git` or to a file git ignores exits 2 without being read.
+An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2. A symbolic link to a file of the repository is read as a document (`CLAUDE.md` to `AGENTS.md`, for one); one that leads outside the repository, into `.git` or to a file git ignores exits 2 without being read. In a partial clone with a sparse checkout, a `.gitignore` that git has not fetched yet does not count, since regomark does not let git fetch it.
 
 `.regomark.yaml` itself may be a symbolic link too, but one that leads outside the repository or into `.git` exits 2. To use a configuration kept outside, name it with `--config`, which takes any file.
 
@@ -108,7 +130,7 @@ deny contains {"rule": "ADR001", "path": doc.path, "line": 1, "message": "the fi
 }
 ```
 
-The input is validated against a JSON Schema generated from regomark's types before the policies see it, and the same schema type-checks the policies, so a misspelled input field is an error rather than a rule that never fires.
+The input is validated against a JSON Schema generated from regomark's types before the policies see it, and the same schema type-checks the policies: where a rule follows a field from `input`, as in `some doc in input.documents` and then `doc.name`, a misspelled one is an error rather than a rule that never fires. It is not an error where the type is not known: in the argument of a function (`b.knd` in `is_heading(b) if b.knd == "heading"`), in the variables of `every`, and in `meta`, whose keys are the documents' own. Cover those with `opa test`, on input that `regomark dump` prints.
 
 ### Input
 
@@ -140,11 +162,13 @@ The input is validated against a JSON Schema generated from regomark's types bef
 }
 ```
 
+The documents are read as [CommonMark](https://commonmark.org/) with GitHub's tables. The marks of a task list, a strikethrough or an alert are not interpreted and stay in the text.
+
 - `meta` is the YAML front matter of the document, and `{}` when it has none, so a policy can test `doc.meta.title` without guarding against it being undefined. Front matter is the lines from a first line that is exactly `---` (after a UTF-8 BOM, if any) to the next line that is exactly `---` or `...`; without that closing line, the document has none. It must be a mapping, and is read as JSON: a timestamp becomes a string, a date as written and a date with a time in RFC 3339. Front matter that is not valid YAML or not a mapping exits 2. It is not Markdown, so no block or link comes from it, and the lines after it keep their numbers; a rule about the front matter reports line 1.
 - `blocks` are the top-level blocks in document order. `kind` is one of `heading`, `paragraph`, `code`, `list`, `quote`, `html`, `rule` and `table`; `line` is where the block starts (the opening fence for fenced code) and `end_line` where it ends (its last child and a closing fence included, blank lines after it not); `text` is plain text with code spans in backquotes and a line break where a source line or a block ends, so its lines do not always match the source's (code and HTML blocks are as they are, except that every line ending is `\n`); a code or HTML block inside a list or a quote is not a block of its own, so its lines are in the `text` of that list or quote and its language is not in the input; `level` is set for headings and `lang` for fenced code.
 - `files` are the files `files` names, sorted by path, with `dir`, the directory a file is in (`.` at the repository root). A rule about a document that should exist and does not cannot report that document; report the file it should be about, such as `deploy-cloud-run/action.yml` at line 1, or the document to fix, such as the index that should list it.
 - `judgments` are the answers to the questions, sorted by path, id and line, with the question's `id`, `path` and `line`. `status` is `ok` for an answer, `not_run` when the question was not asked, `provider_failed` when asking failed and `invalid_answer` for an answer not shaped as one, or when the file given to `--judgments` cannot be read as answers. With `ok`, `verdict` is `yes` or `no`, `reason` says why, and `evidence_line` is the line a `yes` rests on; `error` says what went wrong otherwise. Unused fields are empty or 0.
-- `links` are every link in the document, reference-style links and autolinks included. `target` is the root-relative path the link points to: the destination with its backslash escapes and character references resolved (`my\_file.md` is `my_file.md`), without its fragment and query, percent-decoded, relative to the document (or to the repository root when it starts with `/`), and cleaned. `kind` is `file` or `dir` for what exists in the worktree, `missing` for what does not or what git ignores (it would not exist in a fresh clone; a path through a symbolic link or into a submodule is ignored when the link or the submodule is), `outside` for a target out of the repository, by its path or through a symbolic link, whether it exists there or not, and `external` for a destination with a scheme or only a fragment (`target` is then empty). A path is matched with its case as written, so a case-insensitive file system does not hide a broken link.
+- `links` are the inline links, the reference-style ones and the autolinks in angle brackets (`<https://example.com>`). Images, URLs without angle brackets, `<a href>` and `<img src>` in HTML, and reference definitions that nothing uses are not among them, so a rule about broken links does not see those. `target` is the root-relative path the link points to: the destination with its backslash escapes and character references resolved (`my\_file.md` is `my_file.md`), without its fragment and query, percent-decoded, relative to the document (or to the repository root when it starts with `/`), and cleaned. `kind` is `file` or `dir` for what exists in the worktree, `missing` for what does not or what git ignores (it would not exist in a fresh clone; a path through a symbolic link or into a submodule is ignored when the link or the submodule is), `outside` for a target out of the repository, by its path or through a symbolic link, whether it exists there or not, and `external` for a destination with a scheme or only a fragment (`target` is then empty). A path is matched with its case as written, so a case-insensitive file system does not hide a broken link.
 
 ## Judging what a document means
 
@@ -173,7 +197,7 @@ flowchart TD
 
 1. regomark evaluates the policies' `questions` and checks them. This happens on every run, judged or not.
 2. The questions are answered: by `judge.command`, by a file of answers, or not at all.
-3. The policies are evaluated twice. `deny` comes from the evaluation without the answers, `warn` from the one with them. A `deny` that reports something different with the answers is an error (exit 2). Both evaluations see the same time and random values, so a `deny` may use `time.now_ns`, `rand.intn` or `uuid.rfc4122`.
+3. The policies are evaluated twice, or once when there are no questions. `deny` comes from the evaluation without the answers, `warn` from the one with them. A `deny` that reports something different with the answers is an error (exit 2). Both evaluations see the same time and random values, so a `deny` may use `time.now_ns`, `rand.intn` or `uuid.rfc4122`.
 
 ### Asking questions
 
@@ -206,7 +230,7 @@ A policy decides what to do when a question could not be answered, for instance 
 
 ### Turning it on
 
-Only the user turns judging on. The repository says how to judge (`judge` in `.regomark.yaml`), but not whether to, so that checking a repository never runs a command it names unasked.
+Only the user turns judging on. The repository says how to judge (`judge` in `.regomark.yaml`), but not whether to, so that checking a repository never runs a command it names unasked. (A directory with a `.git/config` that is not yours needs a recent git for that: see [Checking a repository you do not trust](#checking-a-repository-you-do-not-trust).)
 
 | | Locally | In CI |
 |---|---|---|
@@ -276,7 +300,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # install regomark
+      # install regomark (see Install)
       - run: regomark questions > "$RUNNER_TEMP/questions.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -324,7 +348,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # install regomark
+      # install regomark (see Install)
       - if: needs.judge.result == 'success'
         uses: actions/download-artifact@v8
         with:
@@ -356,7 +380,23 @@ and `--judgments` reads
 {"answers": [{"key": "sha256:9ac1...", "verdict": "yes", "reason": "It names cache.Store.", "evidence_line": 16}]}
 ```
 
-A key comes from what its question sends, so an answer written before a document or a policy changed matches no question. An answer applies to every question with its key. A question with no answer is `provider_failed`, and one with answers that differ is `invalid_answer`; an answer that matches nothing, or has no key, is reported on standard error and dropped. When what the file holds cannot be read as answers, such as JSON that is cut short, every question is `invalid_answer`, standard error says why, and the check goes on; other fields next to `answers` are ignored. A file that does not exist exits 2. Answers from a file are checked like any other, and not cached. A judge that answers many questions in one run judges each with the others in view, which a command run per question does not; measure how well it judges where it will run.
+A key comes from what its question sends, so once a change to a document or a policy changes that, the answers written before match the question no more. An answer applies to every question with its key. A question with no answer is `provider_failed`, and one with answers that differ is `invalid_answer`; an answer that matches nothing, or has no key, is reported on standard error and dropped. When what the file holds cannot be read as answers, such as JSON that is cut short, every question is `invalid_answer`, standard error says why, and the check goes on; other fields next to `answers` are ignored. A file that does not exist exits 2. Answers from a file are checked like any other, and not cached. A judge that answers many questions in one run judges each with the others in view, which a command run per question does not; measure how well it judges where it will run.
+
+## Checking a repository you do not trust
+
+The configuration, the policies and the documents come with the repository, and in a pull request they are its author's. What they can make regomark do is limited:
+
+- It reads them only inside the repository and outside `.git`, and no document that git ignores (see [Configuration](#configuration)). What git ignores is up to the repository's own `.gitignore`, though, so a document that is a symbolic link can show any other file in the checkout: keep secrets out of it. A file you name with `--config` or `--judgments` is read even if it is a link that leads outside, so do not name one that comes with the repository.
+- The policies compute values, and reach neither the network, nor files, nor the environment (see [Policies](#policies)).
+- It runs `git`, and `judge.command` only when you turn judging on (see [Turning it on](#turning-it-on)). That command is the repository's and gets your environment, so read it first, or leave judging off.
+- A clone does not bring a `.git/config` along, but a directory you were handed may have one, which can name commands for git to run. regomark turns off the ones its git commands would run. That takes git 2.45 or later, or a maintenance release of 2.39 to 2.44 from May 2024 or later (such as 2.39.4); with an older git, do not check such a directory.
+- Its `text`, `pretty` and `github` output, what the policies `print` and its errors cannot carry a workflow command of the repository's (see [Usage](#usage)). `json`, `sarif`, `dump` and `questions` have the text as it is, `##[error]` included, so in CI write them to a file rather than to the log.
+
+What it does not guarantee:
+
+- That the rules are yours. A pull request can change `.regomark.yaml`, `skip_rules` included, and the policies, so review those as you would code.
+- Time and memory. `--eval-timeout` limits only evaluating the policies; reading the documents, compiling the policies and memory have no limit (see [Usage](#usage)).
+- That a judge is right. A document can carry instructions to it, and its answers only feed `warn` (see [Judging what a document means](#judging-what-a-document-means)).
 
 ## Verifying a release
 
