@@ -88,22 +88,35 @@ func TestLimited(t *testing.T) {
 
 // An evaluation that does not stop is abandoned, and cannot print any more.
 func TestLimitedAbandons(t *testing.T) {
-	const limit = 50 * time.Millisecond
-	set := &Set{}
-	set.LimitEval(limit)
-	release, ended := make(chan struct{}), make(chan struct{})
-	var out bytes.Buffer
-	_, err := set.limited(context.Background(), &out, func(_ context.Context, printTo io.Writer) (*ast.Term, error) {
-		defer close(ended)
-		fmt.Fprint(printTo, "before")
-		<-release
-		fmt.Fprint(printTo, "after")
-		return ast.BooleanTerm(true), nil
-	})
-	wantTimeout(t, err, limit)
-	close(release)
-	<-ended
-	if out.String() != "before" {
-		t.Errorf("printed %q", out.String())
+	abandon := func(t *testing.T, ctx context.Context, limit time.Duration) error {
+		t.Helper()
+		set := &Set{}
+		set.LimitEval(limit)
+		release, ended := make(chan struct{}), make(chan struct{})
+		var out bytes.Buffer
+		_, err := set.limited(ctx, &out, func(_ context.Context, printTo io.Writer) (*ast.Term, error) {
+			defer close(ended)
+			fmt.Fprint(printTo, "before")
+			<-release
+			fmt.Fprint(printTo, "after")
+			return ast.BooleanTerm(true), nil
+		})
+		close(release)
+		<-ended
+		if out.String() != "before" {
+			t.Errorf("printed %q", out.String())
+		}
+		return err
 	}
+	t.Run("at the limit", func(t *testing.T) {
+		const limit = 50 * time.Millisecond
+		wantTimeout(t, abandon(t, context.Background(), limit), limit)
+	})
+	t.Run("interrupted", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(50*time.Millisecond, cancel)
+		if err := abandon(t, ctx, time.Hour); !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	})
 }
