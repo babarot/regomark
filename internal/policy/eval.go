@@ -131,8 +131,7 @@ func newResult(ids []string, deny, warn []Violation) *Result {
 
 // evalPackage evaluates the whole entrypoint package with the options.
 func (s *Set) evalPackage(ctx context.Context, c *ast.Compiler, in ast.Value, printTo io.Writer, opts ...rego.EvalOption) (ast.Object, error) {
-	opts = append([]rego.EvalOption{rego.EvalPrintHook(topdown.NewPrintHook(printTo))}, opts...)
-	doc, err := s.eval(ctx, c, in, "data."+s.entrypoint, opts...)
+	doc, err := s.eval(ctx, c, in, "data."+s.entrypoint, printTo, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +177,7 @@ func (s *Set) checkSchemaVersion(ctx context.Context, in *Input) error {
 	if err := compileError(s.compiled); err != nil {
 		return err
 	}
-	v, err := s.eval(ctx, s.compiled, in.value, fmt.Sprintf("data.%s.schema_version", s.entrypoint))
+	v, err := s.eval(ctx, s.compiled, in.value, fmt.Sprintf("data.%s.schema_version", s.entrypoint), io.Discard)
 	if err != nil {
 		return err
 	}
@@ -197,8 +196,15 @@ func (s *Set) checkSchemaVersion(ctx context.Context, in *Input) error {
 
 // eval runs the query on the compiled policy set and returns its value as a
 // rego term, keeping sets apart from arrays, or nil if the query is undefined.
-// Every evaluation goes through it.
-func (s *Set) eval(ctx context.Context, c *ast.Compiler, in ast.Value, query string, opts ...rego.EvalOption) (*ast.Term, error) {
+// The output of print calls goes to printTo. Every evaluation goes through it,
+// which is what makes LimitEval hold for all of them.
+func (s *Set) eval(ctx context.Context, c *ast.Compiler, in ast.Value, query string, printTo io.Writer, opts ...rego.EvalOption) (*ast.Term, error) {
+	return s.limited(ctx, printTo, func(ctx context.Context, printTo io.Writer) (*ast.Term, error) {
+		return evalQuery(ctx, c, in, query, printTo, opts...)
+	})
+}
+
+func evalQuery(ctx context.Context, c *ast.Compiler, in ast.Value, query string, printTo io.Writer, opts ...rego.EvalOption) (*ast.Term, error) {
 	pq, err := rego.New(
 		rego.Query(query),
 		rego.Compiler(c),
@@ -209,7 +215,10 @@ func (s *Set) eval(ctx context.Context, c *ast.Compiler, in ast.Value, query str
 	if err != nil {
 		return nil, err
 	}
-	rs, err := pq.Eval(ctx, append([]rego.EvalOption{rego.EvalParsedInput(in)}, opts...)...)
+	rs, err := pq.Eval(ctx, append([]rego.EvalOption{
+		rego.EvalParsedInput(in),
+		rego.EvalPrintHook(topdown.NewPrintHook(printTo)),
+	}, opts...)...)
 	if err != nil {
 		return nil, err
 	}

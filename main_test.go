@@ -57,6 +57,22 @@ deny contains {"rule": "Q", "path": "docs/a.md", "line": 1, "message": "m"} if {
 }
 `
 
+// stuckPolicy spends its time inside one call of a built-in function, which
+// does not notice that the evaluation is canceled.
+const stuckPolicy = `package m
+
+schema_version := 4
+
+rule_ids := {"Q"}
+
+deny contains {"rule": "Q", "path": "docs/a.md", "line": 1, "message": "m"} if {
+	print("evaluating")
+	n := sprintf("%d", [bits.lsh(1, 300000000)])
+	print("evaluated")
+	n == ""
+}
+`
+
 const judgeScript = `sleep 60 &
 echo $$ $! >pids.tmp
 mv pids.tmp pids
@@ -96,6 +112,44 @@ func TestInterrupt(t *testing.T) {
 			p.wantInterrupted(t)
 		})
 	}
+}
+
+func TestEvalTimeout(t *testing.T) {
+	const message = "regomark: evaluating the policies took longer than 2s, the limit set with --eval-timeout or REGOMARK_EVAL_TIMEOUT\n"
+	for name, policy := range map[string]string{"a loop": slowPolicy, "a built-in function": stuckPolicy} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t, repo(t, policy), "", "check", "--eval-timeout", "2s")
+			if code := p.wait(t); code != 2 {
+				t.Errorf("exit code = %d, want 2", code)
+			}
+			if out := read(t, p.out); len(out) > 0 {
+				t.Errorf("stdout = %q, want nothing", out)
+			}
+			// All of it: nothing the evaluation prints comes after the error,
+			// and in a test with -race, no data race is reported
+			if msg := p.stderr(t); msg != "evaluating\n"+message {
+				t.Errorf("stderr = %q", msg)
+			}
+		})
+		t.Run(name+", interrupted", func(t *testing.T) {
+			p := start(t, repo(t, policy), "", "check", "--eval-timeout", "1m")
+			waitFor(t, "the evaluation", func() bool { return strings.Contains(p.stderr(t), "evaluating") })
+			p.signal(t, syscall.SIGTERM)
+			p.wantInterrupted(t)
+		})
+	}
+	// The judge takes longer than the limit, which is not for it
+	t.Run("a slow judge", func(t *testing.T) {
+		dir := repo(t, askPolicy)
+		write(t, filepath.Join(dir, "judge.sh"), `sleep 4; echo '{"verdict":"no","reason":"r","evidence_line":0}'`)
+		p := start(t, dir, "", "check", "--judge", "--eval-timeout", "3s")
+		if code := p.wait(t); code != 0 {
+			t.Errorf("exit code = %d, want 0", code)
+		}
+		if msg := p.stderr(t); !strings.Contains(msg, "1 asked, 0 failed") {
+			t.Errorf("stderr = %q", msg)
+		}
+	})
 }
 
 // Nobody reads the output, so writing it never ends by itself.
@@ -170,7 +224,7 @@ func startTo(t *testing.T, dir string, stdout *os.File, setup string, args ...st
 	defer stderr.Close()
 	cmd := exec.Command("sh", append([]string{"-c", setup + `exec "$0" "$@"`, os.Args[0]}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "REGOMARK_TEST_MAIN=1", "REGOMARK_JUDGE=")
+	cmd.Env = append(os.Environ(), "REGOMARK_TEST_MAIN=1", "REGOMARK_JUDGE=", "REGOMARK_EVAL_TIMEOUT=")
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

@@ -60,6 +60,7 @@ func TestParseErrors(t *testing.T) {
 		{"files empty pattern", base + "files: ['*/action.yml', '']\n", "files: an entry is empty"},
 		{"files bad pattern", base + "files: ['**/[']\n", `files: "**/[" is not a valid pattern`},
 		{"files pattern outside", base + "files: ['../*.yml']\n", "files: \"../*.yml\": must be inside the repository"},
+		{"evaluation timeout, for the user to set", base + "eval_timeout: 30s\n", "field eval_timeout is not a known key"},
 		{"unknown judge key", base + "judge:\n  enabled: true\n", "field enabled is not a known key"},
 		{"empty command", base + "judge:\n  command: []\n", "judge.command: must name a command"},
 		{"command not a list", base + "judge:\n  command: claude -p\n", "cannot unmarshal"},

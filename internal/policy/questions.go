@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,7 +48,7 @@ func (s *Set) Questions(ctx context.Context, in *Input) ([]Question, error) {
 	if err := compileError(c); err != nil {
 		return nil, err
 	}
-	t, err := s.eval(ctx, c, in.value, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule))
+	t, err := s.eval(ctx, c, in.value, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule), io.Discard)
 	if err != nil {
 		return nil, err
 	}

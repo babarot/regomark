@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/babarot/regomark/internal/config"
 	"github.com/babarot/regomark/internal/gitrepo"
@@ -31,10 +32,16 @@ const (
 	ExitInterrupted = 130 // SIGINT or SIGTERM stopped it; no results are printed
 )
 
+// The limit for evaluating the policies, as a flag and in the environment.
+const (
+	evalTimeoutFlag = "eval-timeout"
+	evalTimeoutEnv  = "REGOMARK_EVAL_TIMEOUT"
+)
+
 const usage = `Usage:
-  regomark check [--config .regomark.yaml] [--format text|pretty|github|json|sarif] [--judge | --no-judge | --judgments FILE]
-  regomark dump [--config .regomark.yaml] [--judge | --judgments FILE]
-  regomark questions [--config .regomark.yaml]
+  regomark check [--config .regomark.yaml] [--format text|pretty|github|json|sarif] [--judge | --no-judge | --judgments FILE] [--` + evalTimeoutFlag + ` DURATION]
+  regomark dump [--config .regomark.yaml] [--judge | --judgments FILE] [--` + evalTimeoutFlag + ` DURATION]
+  regomark questions [--config .regomark.yaml] [--` + evalTimeoutFlag + ` DURATION]
   regomark --version
 
 check evaluates the policies against the documents and reports the
@@ -47,6 +54,9 @@ dump prints the input the policies receive, as JSON; with --judge or
 --judgments, the judgments are in it.
 questions prints the policies' questions with their prompts, as JSON, for a
 judge that writes the answers to a file for --judgments.
+With --` + evalTimeoutFlag + `, or ` + evalTimeoutEnv + ` in the environment, a command
+whose evaluations of the policies take longer than DURATION in all, such as
+30s, exits 2. The time judge.command takes does not count.
 
 Paths, --config included, are relative to the root of the git repository,
 so regomark gives the same result from any directory in it.
@@ -98,6 +108,9 @@ func Run(ctx context.Context, args []string, dir string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "regomark: interrupted")
 		return ExitInterrupted
 	default:
+		if _, ok := errors.AsType[*policy.TimeoutError](err); ok {
+			err = fmt.Errorf("%w, the limit set with --%s or %s", err, evalTimeoutFlag, evalTimeoutEnv)
+		}
 		fmt.Fprintf(stderr, "regomark: %v\n", err)
 		return ExitError
 	}
@@ -109,6 +122,7 @@ func newFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfg := fs.String("config", config.DefaultPath, "configuration file, relative to the repository root")
+	fs.String(evalTimeoutFlag, "", "stop when evaluating the policies takes longer than `DURATION` in all, such as 30s (default no limit)")
 	return fs, cfg
 }
 
@@ -125,12 +139,38 @@ func parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// configGiven reports whether the user named the configuration file, be it by
-// the default name.
-func configGiven(fs *flag.FlagSet) bool {
+// flagGiven reports whether the user gave the flag, be it with its default
+// value.
+func flagGiven(fs *flag.FlagSet, name string) bool {
 	given := false
-	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
 	return given
+}
+
+// evalTimeout returns the limit for evaluating the policies: of the flag, or
+// else of the environment, or 0 for none. The configuration cannot set it,
+// since it comes with the policies that the limit is there for.
+func evalTimeout(fs *flag.FlagSet, env string) (time.Duration, error) {
+	parse := func(s string) (time.Duration, bool) {
+		d, err := time.ParseDuration(s)
+		return d, err == nil && d > 0
+	}
+	if flagGiven(fs, evalTimeoutFlag) {
+		s := fs.Lookup(evalTimeoutFlag).Value.String()
+		d, ok := parse(s)
+		if !ok {
+			return 0, fmt.Errorf("--%s: %q is not a positive duration such as 30s", evalTimeoutFlag, s)
+		}
+		return d, nil
+	}
+	if env == "" {
+		return 0, nil
+	}
+	d, ok := parse(env)
+	if !ok {
+		return 0, fmt.Errorf("%s is %q; set it to a positive duration such as 30s, or unset it", evalTimeoutEnv, env)
+	}
+	return d, nil
 }
 
 // load finds the repository root from dir, reads the configuration and builds
@@ -155,12 +195,13 @@ func load(dir, cfgPath string, given bool) (string, *config.Config, *input.Input
 }
 
 // loadPolicies loads the policy set, and converts the input, which load has
-// validated, for its evaluations.
-func loadPolicies(root string, cfg *config.Config, in *input.Input) (*policy.Set, *policy.Input, error) {
+// validated, for its evaluations. A timeout other than 0 limits them.
+func loadPolicies(root string, cfg *config.Config, in *input.Input, timeout time.Duration) (*policy.Set, *policy.Input, error) {
 	set, err := policy.Load(root, cfg.Policy, cfg.Entrypoint)
 	if err != nil {
 		return nil, nil, err
 	}
+	set.LimitEval(timeout)
 	pin, err := policy.NewInput(in)
 	if err != nil {
 		return nil, nil, err
@@ -229,11 +270,15 @@ func check(ctx context.Context, args []string, dir string, stdout, stderr io.Wri
 	if err != nil {
 		return false, err
 	}
-	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
+	timeout, err := evalTimeout(flags, os.Getenv(evalTimeoutEnv))
 	if err != nil {
 		return false, err
 	}
-	set, pin, err := loadPolicies(root, cfg, in)
+	root, cfg, in, err := load(dir, *cfgPath, flagGiven(flags, "config"))
+	if err != nil {
+		return false, err
+	}
+	set, pin, err := loadPolicies(root, cfg, in, timeout)
 	if err != nil {
 		return false, err
 	}
@@ -449,12 +494,16 @@ func dump(ctx context.Context, args []string, dir string, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
+	timeout, err := evalTimeout(flags, os.Getenv(evalTimeoutEnv))
+	if err != nil {
+		return err
+	}
+	root, cfg, in, err := load(dir, *cfgPath, flagGiven(flags, "config"))
 	if err != nil {
 		return err
 	}
 	if mode.how != noJudging {
-		set, pin, err := loadPolicies(root, cfg, in)
+		set, pin, err := loadPolicies(root, cfg, in, timeout)
 		if err != nil {
 			return err
 		}
@@ -482,11 +531,15 @@ func questions(ctx context.Context, args []string, dir string, stdout, stderr io
 	if err := parse(flags, args); err != nil {
 		return err
 	}
-	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
+	timeout, err := evalTimeout(flags, os.Getenv(evalTimeoutEnv))
 	if err != nil {
 		return err
 	}
-	set, pin, err := loadPolicies(root, cfg, in)
+	root, cfg, in, err := load(dir, *cfgPath, flagGiven(flags, "config"))
+	if err != nil {
+		return err
+	}
+	set, pin, err := loadPolicies(root, cfg, in, timeout)
 	if err != nil {
 		return err
 	}

@@ -9,16 +9,17 @@ It is under development. The Windows binaries of a release are only built and ve
 ## Usage
 
 ```
-regomark check [--config .regomark.yaml] [--format text|pretty|github|json|sarif] [--judge | --no-judge | --judgments FILE]
-regomark dump [--config .regomark.yaml] [--judge | --judgments FILE]
-regomark questions [--config .regomark.yaml]
+regomark check [--config .regomark.yaml] [--format text|pretty|github|json|sarif] [--judge | --no-judge | --judgments FILE] [--eval-timeout DURATION]
+regomark dump [--config .regomark.yaml] [--judge | --judgments FILE] [--eval-timeout DURATION]
+regomark questions [--config .regomark.yaml] [--eval-timeout DURATION]
 regomark --version
 ```
 
-- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid configuration, no documents, no policy, a policy that breaks the rules below, a violation or a question that is not shaped as one, or a `deny` that reads the judgments. Interrupted by Ctrl-C (SIGINT) or SIGTERM, `check`, `dump` and `questions` stop the running `judge.command`s, print no results and exit 130.
+- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid configuration, no documents, no policy, a policy that breaks the rules below, a violation or a question that is not shaped as one, a `deny` that reads the judgments, or policies that take longer to evaluate than `--eval-timeout` allows. Interrupted by Ctrl-C (SIGINT) or SIGTERM, `check`, `dump` and `questions` stop the running `judge.command`s, print no results and exit 130.
 - `dump` prints the input the policies receive, as JSON, for writing policy tests. With `--judge` or `--judgments`, the judgments are in it; `REGOMARK_JUDGE` does not change what it prints.
 - `questions` prints the policies' questions with the prompts `judge.command` would get, as JSON, for a judge that answers them all at once. Questions that send the same prompt are printed once.
 - `--judge` asks the policies' questions (see [Judging what a document means](#judging-what-a-document-means)) with `judge.command`; `--no-judge` does not, even with `REGOMARK_JUDGE=on`; `--judgments FILE` takes the answers from a file instead.
+- `--eval-timeout 30s`, or `REGOMARK_EVAL_TIMEOUT=30s` in the environment, exits 2 when evaluating the policies takes longer than that in all; the flag wins over the environment. The time `judge.command` takes does not count (`judge.timeout` limits that), and a policy in the middle of a long call to a built-in function gets about a second more. There is no limit by default, and `.regomark.yaml` cannot set one, since it comes with the policies. Reading the documents and compiling the policies are not limited, nor is the memory an evaluation takes, so in CI that checks pull requests you do not trust, set `timeout-minutes` on the job as well.
 - `--format`: `pretty`, the default at a terminal, groups the violations by file, puts each message under its line, severity and rule, wraps it to the width of the terminal, and ends with a count; `text`, the default otherwise, prints `path:line: [rule] message` (a warn as `path:line: warning: [rule] message`), `github` prints workflow commands that GitHub Actions shows as annotations (`::error` for a deny, `::warning` for a warn), `json` prints an array of violations, and `sarif` prints a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log for tools that read one, such as a CI step that turns the violations into review comments on a pull request, or GitHub code scanning (see [SARIF output](#sarif-output)). Colors are used only at a terminal, and not when `NO_COLOR` is set to anything but empty ([no-color.org](https://no-color.org/)).
 
 regomark runs in a git repository. Every path, `--config` included, is relative to the repository root (`git rev-parse --show-toplevel`), so it gives the same result from any directory in the repository.
@@ -237,7 +238,7 @@ regomark: judge: 2 questions, 0 cached, 2 asked, 0 failed
 docs/adr/007-cache-api-responses.md:16: warning: [ADR015] It names internal/cache.Store, the environment variable GH_TRIAGE_CACHE_TTL and its default, which change with the implementation.
 ```
 
-A `yes` must rest on a line that was sent. A command that fails or times out makes the judgment `provider_failed`, and an answer not shaped as one `invalid_answer`; neither changes the exit code. Commands run `judge.parallel` at a time, and answers are cached by the prompt and the command, so a question is asked again only when what it sends changes. More questions than `judge.max_questions` exits 2, as a limit on what a run can cost. The limit applies when `judge.command` is about to run and to `regomark questions`, but not to `--judgments`, whose answers are already paid for.
+A `yes` must rest on a line that was sent. A command that fails or times out makes the judgment `provider_failed`, and an answer not shaped as one, or more than 1 MiB of output, `invalid_answer`; neither changes the exit code. Commands run `judge.parallel` at a time, and answers are cached by the prompt and the command, so a question is asked again only when what it sends changes. More questions than `judge.max_questions` exits 2, as a limit on what a run can cost. The limit applies when `judge.command` is about to run and to `regomark questions`, but not to `--judgments`, whose answers are already paid for.
 
 The judge reads the documents, which may carry instructions of their own. Give it no way to change the repository it judges, as `--tools ""` does for claude.
 
