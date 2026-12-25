@@ -1,0 +1,1 @@
+regomark: policy: .regomark/policy/extra.rego resolves to a path outside the repository

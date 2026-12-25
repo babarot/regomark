@@ -118,14 +118,22 @@ func parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
+// configGiven reports whether the user named the configuration file, be it by
+// the default name.
+func configGiven(fs *flag.FlagSet) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "config" })
+	return given
+}
+
 // load finds the repository root from dir, reads the configuration and builds
-// the input, validated.
-func load(dir, cfgPath string) (string, *config.Config, *input.Input, error) {
+// the input, validated. given is whether the user named cfgPath.
+func load(dir, cfgPath string, given bool) (string, *config.Config, *input.Input, error) {
 	root, err := gitrepo.Root(dir)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	cfg, err := loadConfig(root, cfgPath)
+	cfg, err := loadConfig(root, cfgPath, given)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -140,11 +148,28 @@ func load(dir, cfgPath string) (string, *config.Config, *input.Input, error) {
 }
 
 // loadConfig reads the configuration file at name, relative to root unless
-// absolute.
-func loadConfig(root, name string) (*config.Config, error) {
+// absolute. One the user has not named comes with the repository, which may
+// not be the user's own, so it must be a file of the repository: an error in
+// what is not a configuration would print some of it.
+func loadConfig(root, name string, given bool) (*config.Config, error) {
 	file := name
+	if !given {
+		real, err := gitrepo.Resolve(root, name)
+		const hint = "a file given with --config may be anywhere"
+		switch {
+		case errors.Is(err, gitrepo.ErrOutside):
+			return nil, fmt.Errorf("config: %s resolves to a path outside the repository; %s", name, hint)
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("config: %s does not exist", name)
+		case err != nil:
+			return nil, fmt.Errorf("config: %s: %w", name, unwrapPath(err))
+		case gitrepo.InGitDir(root, real):
+			return nil, fmt.Errorf("config: %s resolves to a path in .git; %s", name, hint)
+		}
+		file = real
+	}
 	if !filepath.IsAbs(file) {
-		file = filepath.Join(root, filepath.FromSlash(name))
+		file = filepath.Join(root, filepath.FromSlash(file))
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -183,7 +208,7 @@ func check(ctx context.Context, args []string, dir string, stdout, stderr io.Wri
 	if err != nil {
 		return false, err
 	}
-	root, cfg, in, err := load(dir, *cfgPath)
+	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
 	if err != nil {
 		return false, err
 	}
@@ -400,7 +425,7 @@ func dump(ctx context.Context, args []string, dir string, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	root, cfg, in, err := load(dir, *cfgPath)
+	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
 	if err != nil {
 		return err
 	}
@@ -430,7 +455,7 @@ func questions(ctx context.Context, args []string, dir string, stdout, stderr io
 	if err := parse(flags, args); err != nil {
 		return err
 	}
-	root, cfg, in, err := load(dir, *cfgPath)
+	root, cfg, in, err := load(dir, *cfgPath, configGiven(flags))
 	if err != nil {
 		return err
 	}
