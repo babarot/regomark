@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/babarot/regomark/internal/policy"
+	"github.com/babarot/regomark/internal/safetext"
 )
 
 var (
@@ -36,7 +37,7 @@ const minWrap = 20
 //	✖ 1 problem (1 error, 0 warnings)
 //
 // It colors them with ANSI escape sequences; w is to drop them where colors
-// are not wanted.
+// are not wanted. Those in the violations are escaped, as in the text format.
 func Pretty(w io.Writer, vs []policy.Violation, width int) error {
 	var b strings.Builder
 	if len(vs) == 0 {
@@ -72,7 +73,7 @@ func Pretty(w io.Writer, vs []policy.Violation, width int) error {
 
 // writeFile writes the violations of one file.
 func writeFile(b *strings.Builder, vs []policy.Violation, width int) {
-	b.WriteString(pathStyle.Render(vs[0].Path) + "\n")
+	b.WriteString(pathStyle.Render(name(vs[0].Path)) + "\n")
 	lw := 0
 	for _, v := range vs {
 		lw = max(lw, len(strconv.Itoa(v.Line)))
@@ -83,15 +84,20 @@ func writeFile(b *strings.Builder, vs []policy.Violation, width int) {
 		if v.Severity == policy.Warn {
 			sev = warnStyle.Render("warning")
 		}
-		fmt.Fprintf(b, "  %s  %s  %s\n", faintStyle.Render(fmt.Sprintf("%*d", lw, v.Line)), sev, faintStyle.Render(v.Rule))
-		msg := v.Message
+		fmt.Fprintf(b, "  %s  %s  %s\n", faintStyle.Render(fmt.Sprintf("%*d", lw, v.Line)), sev, faintStyle.Render(name(v.Rule)))
+		msg := safetext.Escape(v.Message)
 		if width > 0 {
 			msg = ansi.Wrap(msg, max(width-len(indent), minWrap), "")
 		}
 		for line := range strings.Lines(msg) {
-			b.WriteString(indent + strings.TrimRight(line, " \n") + "\n")
+			b.WriteString(indent + safetext.Disarm(strings.TrimRight(line, " \n")) + "\n")
 		}
 	}
+}
+
+// name makes a path or a rule ID safe to print on a line.
+func name(s string) string {
+	return safetext.Disarm(safetext.Name(s))
 }
 
 func plural(n int, noun string) string {

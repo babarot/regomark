@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -198,6 +199,56 @@ func TestRunCommands(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the repository says must not add lines or control characters to
+// standard error, where the CI system looks for commands too.
+func TestStderrHostile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such file names")
+	}
+	isolateGit(t)
+	const cfg = "documents: docs\npolicy: .regomark/policy\nentrypoint: docs\n"
+	for name, tt := range map[string]struct {
+		link, config string
+		want         string // at the start of standard error
+	}{
+		"file name": {
+			link:   "docs/x\n::error::y\x1b[2K.md",
+			config: cfg,
+			want:   "regomark: documents: cannot read docs/x\n    \\x3a:error::y\\x1b[2K.md: no such file or directory\n",
+		},
+		"skip_rules": {
+			config: cfg + `skip_rules: ["x\n::error::y\e[2K"]` + "\n",
+			want:   "regomark: skip_rules: unknown rule ID x\n    \\x3a:error::y\\x1b[2K; the policy set declares",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			copyTree(t, filepath.Join("testdata", "base"), root)
+			copyTree(t, filepath.Join("testdata", "fixtures", "policy-dangling-rego", "repo", "docs"), filepath.Join(root, "docs"))
+			write(t, filepath.Join(root, ".regomark.yaml"), tt.config)
+			if tt.link != "" {
+				if err := os.Symlink("gone", filepath.Join(root, tt.link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git(t, root, "init", "-q")
+			git(t, root, "add", "-A")
+			var stdout, stderr bytes.Buffer
+			code := Run(context.Background(), []string{"check"}, root, &stdout, &stderr)
+			if code != ExitError || !strings.HasPrefix(stderr.String(), tt.want) {
+				t.Errorf("exit code %d, stderr %q; want it to start with %q", code, stderr.String(), tt.want)
+			}
+		})
+	}
+	t.Run("judge.command", func(t *testing.T) {
+		var b bytes.Buffer
+		note(&b, "regomark: judge: %s", quote([]string{"sh", "-c", "a\n::error::y\x1b[2K"}))
+		if got := b.String(); strings.Contains(got, "\n    ::") || !strings.Contains(got, "\n    \\x3a:error::y\\x1b[2K'") {
+			t.Errorf("got %q", got)
+		}
+	})
 }
 
 func TestRunInterrupted(t *testing.T) {

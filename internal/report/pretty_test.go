@@ -42,6 +42,32 @@ docs/b.md
 	}
 }
 
+func TestPrettyHostile(t *testing.T) {
+	var b strings.Builder
+	if err := Pretty(&b, hostile, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := `\x3a:error::a\x0ab.md
+  1  error    R\x0a##\x5berror]1
+     \x3a:x\x1b[2K\x0d
+     \x3a:error::forged
+     b.md:2: [R] ##\x5berror]forged
+
+✖ 1 problem (1 error, 0 warnings)
+`
+	if got := ansi.Strip(b.String()); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	// Wrapped, a line can start with what was in the middle of one
+	b.Reset()
+	if err := Pretty(&b, []policy.Violation{{Rule: "R", Path: "a.md", Line: 1, Message: "twenty cells of text ::error::forged"}}, 25); err != nil {
+		t.Fatal(err)
+	}
+	if want := `     \x3a:error::forged` + "\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("got:\n%s\nwant it to contain %q", b.String(), want)
+	}
+}
+
 func TestPrettySummary(t *testing.T) {
 	tests := []struct {
 		vs   []policy.Violation

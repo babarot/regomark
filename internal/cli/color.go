@@ -8,6 +8,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
+
+	"github.com/babarot/regomark/internal/safetext"
 )
 
 // terminal returns the width of w in cells if w is a terminal.
@@ -36,10 +38,16 @@ func colored(w io.Writer) *colorprofile.Writer {
 	return cw
 }
 
+// warn writes an error or a warning to w. It can quote the repository, such as
+// a file name, so what would control the terminal or the CI system is escaped.
+func warn(w io.Writer, format string, args ...any) {
+	fmt.Fprintln(w, safetext.Block(fmt.Sprintf(format, args...)))
+}
+
 var faint = lipgloss.NewStyle().Faint(true)
 
 // note writes a line of progress to w, faint at a terminal so that it stands
-// back from the violations.
+// back from the violations. The text is made safe, as warn does.
 func note(w io.Writer, format string, args ...any) {
-	fmt.Fprintln(colored(w), faint.Render(fmt.Sprintf(format, args...)))
+	fmt.Fprintln(colored(w), faint.Render(safetext.Block(fmt.Sprintf(format, args...))))
 }

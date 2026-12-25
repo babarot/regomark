@@ -105,13 +105,13 @@ func Run(ctx context.Context, args []string, dir string, stdout, stderr io.Write
 		return ExitError
 	case ctx.Err() != nil:
 		// err only says what the interruption stopped
-		fmt.Fprintln(stderr, "regomark: interrupted")
+		warn(stderr, "regomark: interrupted")
 		return ExitInterrupted
 	default:
 		if _, ok := errors.AsType[*policy.TimeoutError](err); ok {
 			err = fmt.Errorf("%w, the limit set with --%s or %s", err, evalTimeoutFlag, evalTimeoutEnv)
 		}
-		fmt.Fprintf(stderr, "regomark: %v\n", err)
+		warn(stderr, "regomark: %v", err)
 		return ExitError
 	}
 }
@@ -367,7 +367,7 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 		if len(qs) > 0 {
 			// REGOMARK_JUDGE=on may be set for every repository, so a
 			// repository without a judge does not stop the check
-			fmt.Fprintf(stderr, "regomark: REGOMARK_JUDGE is on, but %s sets no judge.command; the questions are not asked\n", cfgPath)
+			warn(stderr, "regomark: REGOMARK_JUDGE is on, but %s sets no judge.command; the questions are not asked", cfgPath)
 		}
 		return notRun, nil
 	}
@@ -395,7 +395,7 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 	}
 	note(stderr, "regomark: judge: %d questions, %d cached, %d asked, %d failed", stats.Questions, stats.Cached, stats.Asked, stats.Failed)
 	if stats.CacheErr != nil {
-		fmt.Fprintf(stderr, "regomark: judge: answers not cached: %v\n", stats.CacheErr)
+		warn(stderr, "regomark: judge: answers not cached: %v", stats.CacheErr)
 	}
 	return js, nil
 }
@@ -428,13 +428,13 @@ func fromFile(root, file string, in *input.Input, qs []policy.Question, stderr i
 	}
 	note(stderr, "regomark: judge: %d questions, %d answered from %s, %d failed", stats.Questions, stats.Answered, file, stats.Failed)
 	if stats.Unreadable != nil {
-		fmt.Fprintf(stderr, "regomark: judge: %v\n", stats.Unreadable)
+		warn(stderr, "regomark: judge: %v", stats.Unreadable)
 	}
 	if stats.Keyless > 0 {
-		fmt.Fprintf(stderr, "regomark: judge: answers without a key in %s, ignored: %d\n", file, stats.Keyless)
+		warn(stderr, "regomark: judge: answers without a key in %s, ignored: %d", file, stats.Keyless)
 	}
 	if stats.Unmatched > 0 {
-		fmt.Fprintf(stderr, "regomark: judge: %d answers in %s match no question; were the documents or the policies changed after regomark questions?\n", stats.Unmatched, file)
+		warn(stderr, "regomark: judge: %d answers in %s match no question; were the documents or the policies changed after regomark questions?", stats.Unmatched, file)
 	}
 	return js, nil
 }

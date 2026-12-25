@@ -1,5 +1,5 @@
 regomark: .regomark/policy/extra.rego:6: rego_type_error: undefined ref: d.titel
-	d.titel
-	  ^
-	  have: "titel"
-	  want (one of): ["blocks" "links" "meta" "name" "path"]
+    	d.titel
+    	  ^
+    	  have: "titel"
+    	  want (one of): ["blocks" "links" "meta" "name" "path"]
