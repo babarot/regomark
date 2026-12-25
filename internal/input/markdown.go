@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark"
 	gast "github.com/yuin/goldmark/ast"
@@ -22,6 +23,9 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.Table))
 // not Markdown, and the lines after it keep their numbers. The links are not
 // resolved: Target and Kind are left empty.
 func Parse(src []byte) ([]Block, []Link, map[string]any, error) {
+	// Every line ending becomes "\n", so that a document reads the same however
+	// it was checked out. No line is added or removed.
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
 	// goldmark would take a byte order mark as text of the first line
 	src, meta, err := splitFrontMatter(bytes.TrimPrefix(src, bom))
 	if err != nil {
@@ -142,9 +146,6 @@ func (p *parser) block(n gast.Node) (Block, error) {
 		b.Kind, b.Text = "quote", p.plain(v)
 	case *gast.HTMLBlock:
 		b.Kind, b.Text = "html", p.lines(v)
-		if v.HasClosure() {
-			b.Text += string(v.ClosureLine.Value(p.src))
-		}
 	case *gast.ThematicBreak:
 		b.Kind = "rule"
 	case *east.Table:
@@ -155,12 +156,16 @@ func (p *parser) block(n gast.Node) (Block, error) {
 	return b, nil
 }
 
-// lines returns the lines of a code or HTML block as they are.
+// lines returns the lines of a code or HTML block as they are, the line that
+// closes an HTML block included.
 func (p *parser) lines(n gast.Node) string {
 	var b strings.Builder
 	for i := 0; i < n.Lines().Len(); i++ {
 		s := n.Lines().At(i)
 		b.Write(s.Value(p.src))
+	}
+	if h, ok := n.(*gast.HTMLBlock); ok && h.HasClosure() {
+		b.Write(h.ClosureLine.Value(p.src))
 	}
 	return b.String()
 }
@@ -180,9 +185,10 @@ func (p *parser) table(t *east.Table) string {
 
 // plain returns the plain text of a node: what a reader sees, with code
 // spans in backquotes and a line break wherever the source breaks a line or
-// a block ends.
+// a block ends. The code and HTML blocks in it are there as their lines.
 func (p *parser) plain(n gast.Node) string {
 	var b strings.Builder
+	startsWithLines := false // the text starts with a code or HTML block
 	newline := func() {
 		if s := b.String(); s != "" && !strings.HasSuffix(s, "\n") {
 			b.WriteString("\n")
@@ -196,6 +202,11 @@ func (p *parser) plain(n gast.Node) string {
 			return gast.WalkContinue, nil
 		}
 		switch v := c.(type) {
+		case *gast.FencedCodeBlock, *gast.CodeBlock, *gast.HTMLBlock:
+			if b.Len() == 0 {
+				startsWithLines = true
+			}
+			b.WriteString(p.lines(v))
 		case *gast.Text:
 			b.Write(unescape(v.Segment.Value(p.src)))
 			if v.SoftLineBreak() || v.HardLineBreak() {
@@ -217,6 +228,10 @@ func (p *parser) plain(n gast.Node) string {
 		}
 		return gast.WalkContinue, nil
 	})
+	if startsWithLines {
+		// The indentation of the first line is part of the block
+		return strings.TrimRightFunc(b.String(), unicode.IsSpace)
+	}
 	return strings.TrimSpace(b.String())
 }
 
