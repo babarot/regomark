@@ -67,7 +67,7 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 	case errors.Is(err, gitrepo.ErrOutside), errors.Is(err, errInGitDir):
 		return nil, fmt.Errorf("policy: %s resolves to a path %w", dir, err)
 	case err != nil:
-		return nil, fmt.Errorf("policy: %s: %w", dir, unwrapPath(err))
+		return nil, fmt.Errorf("policy: %s: %w", dir, gitrepo.UnwrapPath(err))
 	}
 	abs := filepath.Join(root, filepath.FromSlash(realDir))
 	var mods []module
@@ -98,7 +98,7 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 			}
 			if err != nil {
 				// Whatever it pointed to, a policy may be missing with it
-				return fmt.Errorf("%s is a symbolic link whose target cannot be read: %w", name, unwrapPath(err))
+				return fmt.Errorf("%s is a symbolic link whose target cannot be read: %w", name, gitrepo.UnwrapPath(err))
 			}
 			if info.IsDir() {
 				// WalkDir would not descend into it, so its modules would be
@@ -186,15 +186,6 @@ func checkGitDir(root, real string) error {
 		return errInGitDir
 	}
 	return nil
-}
-
-// unwrapPath drops the absolute path from a file system error, whose
-// message names the file already.
-func unwrapPath(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return pe.Err
-	}
-	return err
 }
 
 func checkPackages(mods []module, dir, entrypoint string) error {

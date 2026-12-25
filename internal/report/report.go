@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/babarot/regomark/internal/policy"
+	"github.com/babarot/regomark/internal/safetext"
 )
 
 // Formats are the names --format accepts.
@@ -37,13 +38,18 @@ func Write(w io.Writer, format string, ruleIDs []string, vs []policy.Violation, 
 //
 //	path:line: [rule] message
 //	path:line: warning: [rule] message
+//
+// The other lines of a message are indented, and control characters and
+// workflow commands of GitHub Actions are escaped: what a policy reports can
+// be text of a document or a judge.
 func text(w io.Writer, vs []policy.Violation) error {
 	for _, v := range vs {
 		prefix := ""
 		if v.Severity == policy.Warn {
 			prefix = "warning: "
 		}
-		if _, err := fmt.Fprintf(w, "%s:%d: %s[%s] %s\n", v.Path, v.Line, prefix, v.Rule, v.Message); err != nil {
+		block := safetext.Block(fmt.Sprintf("%s:%d: %s[%s] %s", safetext.Name(v.Path), v.Line, prefix, safetext.Name(v.Rule), v.Message))
+		if _, err := fmt.Fprintln(w, block); err != nil {
 			return err
 		}
 	}

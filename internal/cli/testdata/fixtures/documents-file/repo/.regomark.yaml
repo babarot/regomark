@@ -1,0 +1,3 @@
+documents: docs/doc.md
+policy: .regomark/policy
+entrypoint: docs

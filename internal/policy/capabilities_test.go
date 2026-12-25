@@ -116,11 +116,13 @@ deny contains 1 if {
 }
 
 // Load and Questions go without the print calls, so nothing in one is an error
-// there. Eval keeps them, and only what does not compile stops it.
+// there. Eval keeps them: one that does not compile stops it, and so does one
+// whose built-in function fails, but not one with an undefined value.
 func TestErrorsInPrint(t *testing.T) {
 	for _, tt := range []struct{ name, arg, want string }{
 		{"undefined reference", "data.lib.nothing", ""},
 		{"undeclared variable", "nothing", "var nothing is undeclared"},
+		{"failing built-in function", `to_number("x")`, "eval_builtin_error"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := load(t, map[string]string{"schema.rego": schemaRego, "r.rego": "package docs\n\ndeny contains 1 if {\n\tprint(" + tt.arg + ")\n\tfalse\n}\n"})
@@ -135,5 +137,22 @@ func TestErrorsInPrint(t *testing.T) {
 				t.Errorf("Eval: error = %v, want one containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestPrintHostile(t *testing.T) {
+	s := load(t, map[string]string{"schema.rego": schemaRego, "r.rego": `package docs
+
+deny contains 1 if {
+	print("::error::one\u001b[2K\n::error::two", "##[error]three")
+	false
+}
+`})
+	var b strings.Builder
+	if _, err := s.Eval(t.Context(), newInput(t), nil, &b); err != nil {
+		t.Fatal(err)
+	}
+	if want := `\x3a:error::one\x1b[2K` + "\n" + `    \x3a:error::two ##\x5berror]three` + "\n"; b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }

@@ -1,2 +1,2 @@
 regomark: .regomark/policy/extra.rego:7: rego_type_error: undefined function http.send
-.regomark/policy/extra.rego:10: rego_type_error: undefined function to_nmber
+    .regomark/policy/extra.rego:10: rego_type_error: undefined function to_nmber

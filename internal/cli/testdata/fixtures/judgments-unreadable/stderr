@@ -1,2 +1,2 @@
-regomark: judge: 1 questions, 0 answered from answers.json, 1 failed
+regomark: judge: 1 question, 0 answered from answers.json, 1 failed
 regomark: judge: answers.json is not a file of answers: unexpected EOF

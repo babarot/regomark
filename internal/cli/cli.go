@@ -49,7 +49,8 @@ violations; it exits 1 if any is a deny, and 2 if the check cannot be done.
 Interrupted by SIGINT or SIGTERM, every command exits 130 without results.
 With --judge, or REGOMARK_JUDGE=on in the environment, it asks the policies'
 questions with judge.command; --no-judge does not, whatever the environment.
-With --judgments, it takes the answers from FILE instead.
+With --judgments, it takes the answers from FILE instead. The default of
+--format is pretty at a terminal and text otherwise.
 dump prints the input the policies receive, as JSON; with --judge or
 --judgments, the judgments are in it.
 questions prints the policies' questions with their prompts, as JSON, for a
@@ -59,7 +60,8 @@ whose evaluations of the policies take longer than DURATION in all, such as
 30s, exits 2. The time judge.command takes does not count.
 
 Paths, --config included, are relative to the root of the git repository,
-so regomark gives the same result from any directory in it.
+so regomark gives the same result from any directory in it. --config,
+--judgments and judge.cache take an absolute path too.
 `
 
 // Run runs regomark with the arguments (without the program name) in the
@@ -99,19 +101,20 @@ func Run(ctx context.Context, args []string, dir string, stdout, stderr io.Write
 	case err == nil:
 		return ExitOK
 	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, usage)
 		return ExitOK
 	case errors.Is(err, errUsage):
 		fmt.Fprint(stderr, usage)
 		return ExitError
 	case ctx.Err() != nil:
 		// err only says what the interruption stopped
-		fmt.Fprintln(stderr, "regomark: interrupted")
+		warn(stderr, "regomark: interrupted")
 		return ExitInterrupted
 	default:
 		if _, ok := errors.AsType[*policy.TimeoutError](err); ok {
 			err = fmt.Errorf("%w, the limit set with --%s or %s", err, evalTimeoutFlag, evalTimeoutEnv)
 		}
-		fmt.Fprintf(stderr, "regomark: %v\n", err)
+		warn(stderr, "regomark: %v", err)
 		return ExitError
 	}
 }
@@ -121,8 +124,9 @@ var errUsage = errors.New("usage")
 func newFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cfg := fs.String("config", config.DefaultPath, "configuration file, relative to the repository root")
-	fs.String(evalTimeoutFlag, "", "stop when evaluating the policies takes longer than `DURATION` in all, such as 30s (default no limit)")
+	fs.Usage = func() {} // Run prints usage, which describes the flags
+	cfg := fs.String("config", config.DefaultPath, "")
+	fs.String(evalTimeoutFlag, "", "")
 	return fs, cfg
 }
 
@@ -224,7 +228,7 @@ func loadConfig(root, name string, given bool) (*config.Config, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			return nil, fmt.Errorf("config: %s does not exist", name)
 		case err != nil:
-			return nil, fmt.Errorf("config: %s: %w", name, unwrapPath(err))
+			return nil, fmt.Errorf("config: %s: %w", name, gitrepo.UnwrapPath(err))
 		case gitrepo.InGitDir(root, real):
 			return nil, fmt.Errorf("config: %s resolves to a path in .git; %s", name, hint)
 		}
@@ -235,7 +239,10 @@ func loadConfig(root, name string, given bool) (*config.Config, error) {
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && given:
+			return nil, fmt.Errorf("config: %w", notExist(name))
+		case errors.Is(err, fs.ErrNotExist):
 			return nil, fmt.Errorf("config: %s does not exist", name)
 		}
 		return nil, fmt.Errorf("config: %w", err)
@@ -247,12 +254,21 @@ func loadConfig(root, name string, given bool) (*config.Config, error) {
 	return cfg, nil
 }
 
+// notExist is the error for a file the user named in an argument, where a
+// shell completes a path from the current directory.
+func notExist(name string) error {
+	if filepath.IsAbs(name) {
+		return fmt.Errorf("%s does not exist", name)
+	}
+	return fmt.Errorf("%s does not exist; a relative path is from the repository root, not the current directory", name)
+}
+
 func check(ctx context.Context, args []string, dir string, stdout, stderr io.Writer) (bool, error) {
 	flags, cfgPath := newFlagSet("check", stderr)
-	format := flags.String("format", "", "output format: "+strings.Join(report.Formats, ", ")+" (default pretty at a terminal, text otherwise)")
-	judgeFlag := flags.Bool("judge", false, "ask the policies' questions with judge.command")
-	noJudge := flags.Bool("no-judge", false, "do not ask them, even with REGOMARK_JUDGE=on")
-	file := flags.String("judgments", "", "take the answers from `FILE`, written for regomark questions")
+	format := flags.String("format", "", "")
+	judgeFlag := flags.Bool("judge", false, "")
+	noJudge := flags.Bool("no-judge", false, "")
+	file := flags.String("judgments", "", "")
 	if err := parse(flags, args); err != nil {
 		return false, err
 	}
@@ -367,7 +383,7 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 		if len(qs) > 0 {
 			// REGOMARK_JUDGE=on may be set for every repository, so a
 			// repository without a judge does not stop the check
-			fmt.Fprintf(stderr, "regomark: REGOMARK_JUDGE is on, but %s sets no judge.command; the questions are not asked\n", cfgPath)
+			warn(stderr, "regomark: REGOMARK_JUDGE is on, but %s sets no judge.command; the questions are not asked", cfgPath)
 		}
 		return notRun, nil
 	}
@@ -393,9 +409,9 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 	if err != nil {
 		return nil, fmt.Errorf("judge: %w", err)
 	}
-	note(stderr, "regomark: judge: %d questions, %d cached, %d asked, %d failed", stats.Questions, stats.Cached, stats.Asked, stats.Failed)
+	note(stderr, "regomark: judge: %s, %d cached, %d asked, %d failed", report.Plural(stats.Questions, "question"), stats.Cached, stats.Asked, stats.Failed)
 	if stats.CacheErr != nil {
-		fmt.Fprintf(stderr, "regomark: judge: answers not cached: %v\n", stats.CacheErr)
+		warn(stderr, "regomark: judge: answers not cached: %v", stats.CacheErr)
 	}
 	return js, nil
 }
@@ -420,32 +436,30 @@ func fromFile(root, file string, in *input.Input, qs []policy.Question, stderr i
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("--judgments: %s: %w", file, unwrapPath(err))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("--judgments: %w", notExist(file))
+		}
+		return nil, fmt.Errorf("--judgments: %s: %w", file, gitrepo.UnwrapPath(err))
 	}
 	js, stats, err := judge.FromFile(qs, in.Sources, data, file)
 	if err != nil {
 		return nil, fmt.Errorf("--judgments: %w", err)
 	}
-	note(stderr, "regomark: judge: %d questions, %d answered from %s, %d failed", stats.Questions, stats.Answered, file, stats.Failed)
+	note(stderr, "regomark: judge: %s, %d answered from %s, %d failed", report.Plural(stats.Questions, "question"), stats.Answered, file, stats.Failed)
 	if stats.Unreadable != nil {
-		fmt.Fprintf(stderr, "regomark: judge: %v\n", stats.Unreadable)
+		warn(stderr, "regomark: judge: %v", stats.Unreadable)
 	}
 	if stats.Keyless > 0 {
-		fmt.Fprintf(stderr, "regomark: judge: answers without a key in %s, ignored: %d\n", file, stats.Keyless)
+		warn(stderr, "regomark: judge: answers without a key in %s, ignored: %d", file, stats.Keyless)
 	}
 	if stats.Unmatched > 0 {
-		fmt.Fprintf(stderr, "regomark: judge: %d answers in %s match no question; were the documents or the policies changed after regomark questions?\n", stats.Unmatched, file)
+		match := "match"
+		if stats.Unmatched == 1 {
+			match = "matches"
+		}
+		warn(stderr, "regomark: judge: %s in %s %s no question; were the documents or the policies changed after regomark questions?", report.Plural(stats.Unmatched, "answer"), file, match)
 	}
 	return js, nil
-}
-
-// unwrapPath drops the path from a file system error, which the message
-// names already as the user gave it.
-func unwrapPath(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return pe.Err
-	}
-	return err
 }
 
 // cacheDir returns the directory of cached answers: dir as configured,
@@ -484,8 +498,8 @@ func quote(args []string) string {
 
 func dump(ctx context.Context, args []string, dir string, stdout, stderr io.Writer) error {
 	flags, cfgPath := newFlagSet("dump", stderr)
-	judgeFlag := flags.Bool("judge", false, "ask the policies' questions with judge.command, and include the judgments")
-	file := flags.String("judgments", "", "take the answers from `FILE`, and include the judgments")
+	judgeFlag := flags.Bool("judge", false, "")
+	file := flags.String("judgments", "", "")
 	if err := parse(flags, args); err != nil {
 		return err
 	}

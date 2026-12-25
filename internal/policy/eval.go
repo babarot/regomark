@@ -12,10 +12,11 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
-	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/topdown/builtins"
+	"github.com/open-policy-agent/opa/v1/topdown/print"
 
 	"github.com/babarot/regomark/internal/input"
+	"github.com/babarot/regomark/internal/safetext"
 )
 
 // Severities: which rule a violation came from.
@@ -204,6 +205,17 @@ func (s *Set) eval(ctx context.Context, c *ast.Compiler, in ast.Value, query str
 	})
 }
 
+// printHook writes what a print call prints, which can be text of a document
+// or a judge, with its control characters and workflow commands escaped.
+type printHook struct {
+	w io.Writer
+}
+
+func (h printHook) Print(_ print.Context, msg string) error {
+	_, err := fmt.Fprintln(h.w, safetext.Block(msg))
+	return err
+}
+
 func evalQuery(ctx context.Context, c *ast.Compiler, in ast.Value, query string, printTo io.Writer, opts ...rego.EvalOption) (*ast.Term, error) {
 	pq, err := rego.New(
 		rego.Query(query),
@@ -217,7 +229,7 @@ func evalQuery(ctx context.Context, c *ast.Compiler, in ast.Value, query string,
 	}
 	rs, err := pq.Eval(ctx, append([]rego.EvalOption{
 		rego.EvalParsedInput(in),
-		rego.EvalPrintHook(topdown.NewPrintHook(printTo)),
+		rego.EvalPrintHook(printHook{printTo}),
 	}, opts...)...)
 	if err != nil {
 		return nil, err

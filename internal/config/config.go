@@ -21,7 +21,8 @@ import (
 const DefaultPath = ".regomark.yaml"
 
 // Config is the content of .regomark.yaml. Every path in it is relative to
-// the repository root and uses forward slashes.
+// the repository root, except that Judge.Cache may be absolute, and uses
+// forward slashes.
 type Config struct {
 	// Documents is which Markdown documents to check.
 	Documents Documents `yaml:"documents"`
