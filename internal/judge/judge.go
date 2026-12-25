@@ -1,7 +1,6 @@
 package judge
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,8 +121,10 @@ func (j *Judge) ask(ctx context.Context, prompt string, sent []int) (Answer, str
 	cmd.Dir = j.Dir
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = append(os.Environ(), "REGOMARK_ANSWER_SCHEMA="+AnswerSchema)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// A command that prints more than an answer can be is stopped at once
+	stdout := &limitedBuffer{limit: maxOutput, exceeded: cancel}
+	stderr := &tailBuffer{limit: maxStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	killGroup(cmd)
 	// A child that keeps the output open must not hold the run past the
 	// timeout
@@ -137,16 +138,18 @@ func (j *Judge) ask(ctx context.Context, prompt string, sent []int) (Answer, str
 		stop()
 	}
 	switch {
+	case stdout.over:
+		return Answer{}, input.StatusInvalidAnswer, errTooLong
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Answer{}, input.StatusFailed, fmt.Errorf("timed out after %s", j.Timeout)
 	case err != nil:
 		msg := err.Error()
-		if s := tail(stderr.String(), 500); s != "" {
+		if s := tail(string(stderr.b), 500); s != "" {
 			msg += ": " + s
 		}
 		return Answer{}, input.StatusFailed, errors.New(msg)
 	}
-	raw, err := decodeOutput(stdout.Bytes())
+	raw, err := decodeOutput(stdout.b)
 	if errors.Is(err, errFailed) {
 		return Answer{}, input.StatusFailed, err
 	}

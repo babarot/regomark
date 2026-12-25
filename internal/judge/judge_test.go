@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -51,6 +52,24 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(3)
 	case "sleep":
 		time.Sleep(10 * time.Second)
+	case "flood":
+		// More than is accepted, without ending by itself
+		_, _ = os.Stdout.Write(bytes.Repeat([]byte("y\n"), 4<<20))
+		time.Sleep(time.Minute)
+	case "largest", "too-large":
+		out := []byte(`{"verdict":"no","reason":"padded","evidence_line":0}`)
+		out = append(out, bytes.Repeat([]byte(" "), 1<<20-len(out))...)
+		if mode == "too-large" {
+			out = append(out, ' ')
+		}
+		_, _ = os.Stdout.Write(out)
+	case "stderr-flood":
+		_, _ = os.Stderr.Write(bytes.Repeat([]byte("progress\n"), 1<<20))
+		fmt.Print(`{"verdict":"no","reason":"noisy","evidence_line":0}`)
+	case "stderr-flood-fail":
+		_, _ = os.Stderr.Write(bytes.Repeat([]byte("x"), 1<<20))
+		fmt.Fprint(os.Stderr, "the end")
+		os.Exit(3)
 	case "garbage":
 		fmt.Print("I think so.")
 	case "far-evidence":
@@ -249,6 +268,10 @@ func TestRunAnswers(t *testing.T) {
 		{"schema-env", input.Judgment{Status: input.StatusOK, Verdict: "no", Reason: "saw the schema"}},
 		{"claude-error", input.Judgment{Status: input.StatusFailed, Error: "the command reported a failure: Not logged in"}},
 		{"fail", input.Judgment{Status: input.StatusFailed, Error: "exit status 3: no credentials"}},
+		{"largest", input.Judgment{Status: input.StatusOK, Verdict: "no", Reason: "padded"}},
+		{"too-large", input.Judgment{Status: input.StatusInvalidAnswer, Error: "the output is longer than 1 MiB"}},
+		{"stderr-flood", input.Judgment{Status: input.StatusOK, Verdict: "no", Reason: "noisy"}},
+		{"stderr-flood-fail", input.Judgment{Status: input.StatusFailed, Error: "exit status 3: ..." + strings.Repeat("x", 493) + "the end"}},
 		{"garbage", input.Judgment{Status: input.StatusInvalidAnswer, Error: "the output is not a JSON object"}},
 		{"far-evidence", input.Judgment{Status: input.StatusInvalidAnswer, Error: "evidence_line 999 is not a line that was sent"}},
 		{"extra", input.Judgment{Status: input.StatusInvalidAnswer, Error: `the answer does not match the schema: json: unknown field "confidence"`}},
@@ -278,6 +301,19 @@ func TestRunTimeout(t *testing.T) {
 		t.Errorf("judgment = %+v", js[0])
 	}
 	if d := time.Since(start); d > 8*time.Second {
+		t.Errorf("took %s", d)
+	}
+}
+
+// A command that prints too much is stopped then, not at the timeout.
+func TestRunOutputLimit(t *testing.T) {
+	j := &Judge{Command: helper("flood"), Parallel: 1, Timeout: 30 * time.Second}
+	start := time.Now()
+	js, _ := run(t, j, question(t, "q", 2))
+	if js[0].Status != input.StatusInvalidAnswer || js[0].Error != "the output is longer than 1 MiB" {
+		t.Errorf("judgment = %+v", js[0])
+	}
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("took %s", d)
 	}
 }
