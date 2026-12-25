@@ -1,10 +1,13 @@
 package gitrepo
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -158,5 +161,136 @@ func TestFiles(t *testing.T) {
 	want := []string{".gitignore", "a b/c.md", "ignored-dir/file.md", "nested/", "sub/dir/deeper.md", "tracked.log", "tracked.md", "untracked.md"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Files = %q, want %q", got, want)
+	}
+}
+
+// A link in a document can be decoded to a path that git would read as
+// pathspec magic, or that has a NUL in it
+func TestIgnoredPathspec(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	writeFile(t, filepath.Join(root, ".gitignore"), "build/\n*.log\n/old\n")
+	if err := os.Symlink("docs", filepath.Join(root, "old")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Ignored(root, []string{
+		":!a.md", ":(exclude)a.md", ":/x", ":build/x", ":out.log", "build/out.txt",
+		"\x00", "a\x00build/x", "build/\x00", "old/\x00",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// old/\x00 is beyond a symbolic link, so git is asked about the link
+	want := map[string]bool{":out.log": true, "build/out.txt": true, "old/\x00": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Ignored = %v, want %v", got, want)
+	}
+
+	none, err := Ignored(root, []string{"\x00"})
+	if err != nil || len(none) != 0 {
+		t.Errorf("Ignored = %v, %v; want none", none, err)
+	}
+}
+
+func TestIgnoredOutside(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	if got, err := Ignored(root, []string{"a.md", "../outside.md"}); err == nil {
+		t.Errorf("Ignored = %v, want an error for a path outside the repository", got)
+	}
+}
+
+// recorder writes a command that records that it ran, and returns its path
+// and a function that tells whether it ran since the last call.
+func recorder(t *testing.T) (string, func() bool) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the command is a shell script")
+	}
+	dir := t.TempDir()
+	command, record := filepath.Join(dir, "command"), filepath.Join(dir, "record")
+	script := "#!/bin/sh\necho ran >>'" + record + "'\nexit 1\n"
+	if err := os.WriteFile(command, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return command, func() bool {
+		t.Helper()
+		err := os.Remove(record)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+}
+
+// askAll calls every function that runs git.
+func askAll(t *testing.T, root string) {
+	t.Helper()
+	if _, err := Root(root); err != nil {
+		t.Error(err)
+	}
+	if _, err := Files(root); err != nil {
+		t.Error(err)
+	}
+	// A path in a directory asks for the submodules too
+	if _, err := Ignored(root, []string{"docs/x.md"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestNoFSMonitor(t *testing.T) {
+	isolateGit(t)
+	command, ran := recorder(t)
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	writeFile(t, filepath.Join(root, "docs", "a.md"), "x")
+	run(t, root, "add", "docs/a.md")
+	run(t, root, "config", "core.fsmonitor", command)
+
+	run(t, root, "ls-files")
+	if !ran() {
+		t.Fatal("git itself does not run core.fsmonitor, so this test shows nothing")
+	}
+	askAll(t, root)
+	if ran() {
+		t.Error("the command in core.fsmonitor ran")
+	}
+}
+
+// In a partial clone, git fetches a .gitignore that is neither checked out nor
+// in the object database, which runs a command that the configuration names
+func TestNoLazyFetch(t *testing.T) {
+	isolateGit(t)
+	t.Setenv("GIT_NO_LAZY_FETCH", "0")
+	command, ran := recorder(t)
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	writeFile(t, filepath.Join(root, "docs", "a.md"), "x")
+	run(t, root, "add", "docs/a.md")
+	run(t, root, "update-index", "--add", "--cacheinfo", "100644,"+strings.Repeat("a", 40)+",docs/.gitignore")
+	run(t, root, "update-index", "--skip-worktree", "docs/.gitignore")
+	for _, c := range [][2]string{
+		{"core.repositoryFormatVersion", "1"},
+		{"extensions.partialClone", "origin"},
+		{"remote.origin.promisor", "true"},
+		{"remote.origin.url", root},
+		{"remote.origin.uploadpack", command},
+	} {
+		run(t, root, "config", c[0], c[1])
+	}
+
+	// It fails or not depending on the version of git; what it runs matters
+	cmd := exec.Command("git", "check-ignore", "docs/x.md")
+	cmd.Dir = root
+	out, _ := cmd.CombinedOutput()
+	if !ran() {
+		t.Fatalf("git itself does not fetch, so this test shows nothing: %s", out)
+	}
+	askAll(t, root)
+	if ran() {
+		t.Error("git fetched, and ran the command in remote.origin.uploadpack")
 	}
 }

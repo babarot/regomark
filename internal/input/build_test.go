@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -498,4 +499,62 @@ func TestBuildSymlinks(t *testing.T) {
 			t.Errorf("source of docs/l.md = %q", got)
 		}
 	})
+}
+
+// TestBuildPathspecLinks checks that a link git would read as pathspec magic,
+// or with a NUL in it, is told like any other and does not stop the check.
+func TestBuildPathspecLinks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "[a](a.md) [b](%00) [c](/:!a.md) [d](/%3A%28exclude%29a.md) [e](/docs/%00) [f](a.md%00b)\n"
+	if err := os.WriteFile(filepath.Join(root, "docs", "a.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"a.md":                  KindFile,
+		"%00":                   KindMissing,
+		"/:!a.md":               KindMissing,
+		"/%3A%28exclude%29a.md": KindMissing,
+		"/docs/%00":             KindMissing,
+		"a.md%00b":              KindMissing,
+	}
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	kinds := func() map[string]string {
+		t.Helper()
+		in, err := Build(root, &config.Config{Documents: config.Documents{Dir: "docs"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, l := range in.Documents[0].Links {
+			got[l.Dest] = l.Kind
+		}
+		return got
+	}
+	if got := kinds(); !reflect.DeepEqual(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+
+	// Such a name can be that of a file, though not on Windows
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(root, ":!a.md"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want["/:!a.md"] = KindFile
+	if got := kinds(); !reflect.DeepEqual(got, want) {
+		t.Errorf("with the file: kinds = %v, want %v", got, want)
+	}
 }

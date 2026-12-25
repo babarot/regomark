@@ -5,21 +5,41 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
-// Root returns the top-level directory of the worktree that contains dir.
-func Root(dir string) (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+// git runs git in dir and returns what it prints. The repository may not be
+// the user's own, and its configuration can name commands for git to run, so
+// what would run one is turned off:
+//   - core.fsmonitor, which git runs when it reads the index. The value is
+//     empty since git before 2.36 takes "false" for the name of a command.
+//   - In a partial clone, fetching an object that is missing, such as a
+//     .gitignore outside a sparse checkout. Git knows the variable since 2.45,
+//     and the maintenance releases of 2.39 to 2.44 since 2.39.4, 2.40.2,
+//     2.41.1, 2.42.2, 2.43.4 and 2.44.1.
+func git(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	cmd := exec.Command("git", append([]string{"-c", "core.fsmonitor="}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse --show-toplevel: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// Root returns the top-level directory of the worktree that contains dir.
+func Root(dir string) (string, error) {
+	out, err := git(dir, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
 	}
 	return filepath.FromSlash(strings.TrimSpace(string(out))), nil
 }
@@ -27,7 +47,8 @@ func Root(dir string) (string, error) {
 // Ignored returns which of the root-relative paths git ignores. Tracked
 // paths are never ignored, as in git check-ignore. A path that goes through a
 // symbolic link or into a nested repository, such as a submodule, is ignored
-// when that link or repository is: git check-ignore refuses such a path.
+// when that link or repository is: git check-ignore refuses such a path. No
+// file has a NUL in its name, so a path with one is not ignored.
 func Ignored(root string, paths []string) (map[string]bool, error) {
 	ignored := map[string]bool{}
 	if len(paths) == 0 {
@@ -38,25 +59,27 @@ func Ignored(root string, paths []string) (map[string]bool, error) {
 	var queries []string
 	for _, p := range paths {
 		q := b.of(p)
+		if strings.ContainsRune(q, 0) {
+			continue // it would be two paths to git
+		}
+		q = "./" + q // so that git does not read a ":" as pathspec magic
 		asked[p] = q
 		queries = append(queries, q)
 	}
 	if b.err != nil {
 		return nil, b.err
 	}
-	cmd := exec.Command("git", "check-ignore", "--stdin", "-z")
-	cmd.Dir = root
-	cmd.Stdin = strings.NewReader(strings.Join(queries, "\x00") + "\x00")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	if len(queries) == 0 {
+		return ignored, nil
+	}
+	out, err := git(root, strings.NewReader(strings.Join(queries, "\x00")+"\x00"), "check-ignore", "--stdin", "-z")
 	if err != nil {
 		// Exit status 1 means none of the paths is ignored
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return ignored, nil
 		}
-		return nil, fmt.Errorf("git check-ignore: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	hits := map[string]bool{}
 	for q := range strings.SplitSeq(string(out), "\x00") {
@@ -122,13 +145,9 @@ func (b *boundaries) boundary(dir string) bool {
 // gitlinks returns the root-relative paths of the submodules in the index. A
 // submodule not initialized has no .git in the worktree.
 func gitlinks(root string) (map[string]bool, error) {
-	cmd := exec.Command("git", "ls-files", "--stage", "-z")
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := git(root, nil, "ls-files", "--stage", "-z")
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files --stage: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	links := map[string]bool{}
 	for e := range strings.SplitSeq(string(out), "\x00") {
@@ -146,13 +165,9 @@ func gitlinks(root string) (map[string]bool, error) {
 // repository such as a submodule, which it lists as one entry. A tracked
 // file may be missing from the worktree.
 func Files(root string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := git(root, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, err
 	}
 	var files []string
 	for p := range strings.SplitSeq(string(out), "\x00") {
