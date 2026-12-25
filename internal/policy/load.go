@@ -44,7 +44,8 @@ type module struct {
 //
 // The policies come with the repository, which may not be the user's own, so
 // dir and the symbolic links in it must not lead out of the repository or into
-// .git: an error in what is not a policy would print a line of it.
+// .git: an error in what is not a policy would print a line of it. For the
+// same reason no module may have a schemas annotation (see checkAnnotations).
 func Load(root, dir, entrypoint string) (*Set, error) {
 	// WalkDir does not descend into a symbolic link
 	realDir, err := gitrepo.Resolve(root, dir)
@@ -112,6 +113,9 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 		if err != nil {
 			return err
 		}
+		if err := checkAnnotations(name, string(src)); err != nil {
+			return err
+		}
 		mods = append(mods, module{rel: rel, m: m})
 		return nil
 	})
@@ -133,6 +137,31 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 		s.modules = append(s.modules, m.m)
 	}
 	return s, nil
+}
+
+// checkAnnotations returns an error when a module, which parses without its
+// annotations, has a schemas annotation. Once any module calls rego.metadata,
+// OPA type-checks the rules against these schemas and opens what a $ref in
+// them names; AllowNet does not stop a file:// one.
+//
+// The compiler reads the annotations from the comments of the module with the
+// parser used here, so nothing it finds is missed; look at that again when
+// updating OPA (parseMetadataBlocks in its ast package). The module parsed
+// here is not the one to evaluate: with its annotations on it, OPA would refuse
+// two package annotations of one package even if no policy reads them.
+func checkAnnotations(name, src string) error {
+	m, err := ast.ParseModuleWithOpts(name, src, ast.ParserOptions{RegoVersion: ast.RegoV1, ProcessAnnotation: true})
+	if err != nil {
+		// Not left for the compiler, which reads no annotations without a
+		// rego.metadata call: this block may have schemas too
+		return fmt.Errorf("cannot read the annotations (a comment that starts with METADATA begins a block of them, which must be YAML and stand above a rule or the package): %w", err)
+	}
+	for _, a := range m.Annotations {
+		if len(a.Schemas) > 0 {
+			return fmt.Errorf("%s:%d: a schemas annotation is not allowed: regomark checks the policies against the schema of its input", name, a.Location.Row)
+		}
+	}
+	return nil
 }
 
 var errInGitDir = errors.New("in .git")

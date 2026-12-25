@@ -101,8 +101,9 @@ func capabilities() *ast.Capabilities {
 	c.Builtins = slices.DeleteFunc(slices.Clone(c.Builtins), func(b *ast.Builtin) bool {
 		return !slices.Contains(allowedBuiltins, b.Name)
 	})
-	// Not nil, which would allow every host: a schema annotation can have a
-	// remote $ref too
+	// Not nil, which would allow every host. It stops only the hosts: a
+	// file:// $ref in a schemas annotation would still be opened, so Load
+	// refuses those annotations
 	c.AllowNet = []string{}
 	return c
 }
