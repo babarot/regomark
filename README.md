@@ -80,6 +80,8 @@ An unknown key, or a rule ID in `skip_rules` that the policy set does not declar
 
 regomark loads every `.rego` file under the policy directory except `*_test.rego`, and evaluates `data.<entrypoint>`. A symbolic link to a directory inside the policy directory is an error, since its modules would otherwise go unchecked. It adds no built-in functions, so `opa test`, `opa check` and Regal work on the policies as they are.
 
+The policies come with the repository, so they get only the built-in functions that compute a value. `http.send`, `net.lookup_ip_addr`, `json.match_schema`, `json.verify_schema` (a `$ref` in a schema can name a URL or a file) and `opa.runtime` are not available; a policy that calls one exits 2 with `undefined function`. [`capabilities.go`](internal/policy/capabilities.go) lists what is available. `opa check` and `opa test` do not know about this limit.
+
 - A module outside `lib/` is in the entrypoint package itself (`package adr`; not `package adr.links`, whose rules nothing would collect), and defines `deny`, `warn` or `questions`, unless it defines nothing but `schema_version` and `rule_ids`.
 - A module in `lib/` is a library: another loaded module imports it, and it defines none of `deny`, `warn` and `questions`.
 - At least one module defines `deny` or `warn`.

@@ -191,6 +191,7 @@ func (s *Set) checkSchemaVersion(ctx context.Context, in *input.Input) error {
 func (s *Set) eval(ctx context.Context, in *input.Input, query string, opts ...func(*rego.Rego)) (*ast.Term, error) {
 	opts = append(opts,
 		rego.Query(query),
+		rego.Capabilities(capabilities()),
 		rego.StrictBuiltinErrors(true),
 		rego.GenerateJSON(func(t *ast.Term, _ *rego.EvalContext) (any, error) { return t, nil }),
 	)
