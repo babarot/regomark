@@ -22,7 +22,7 @@ func checkDataRefs(mods []module) error {
 	for _, m := range mods {
 		compiled[m.rel] = m.m.Copy()
 	}
-	c := ast.NewCompiler()
+	c := ast.NewCompiler().WithCapabilities(capabilities())
 	c.Compile(compiled)
 	if c.Failed() {
 		return nil
