@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+
+	"github.com/babarot/regomark/internal/gitrepo"
 )
 
 // Set is the loaded policy set.
@@ -39,26 +41,51 @@ type module struct {
 //   - at least one module defines deny or warn;
 //   - a module in lib/ is imported by another loaded module and defines
 //     none of deny, warn and questions.
+//
+// The policies come with the repository, which may not be the user's own, so
+// dir and the symbolic links in it must not lead out of the repository or into
+// .git: an error in what is not a policy would print a line of it.
 func Load(root, dir, entrypoint string) (*Set, error) {
-	abs := filepath.Join(root, filepath.FromSlash(dir))
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = real // WalkDir does not descend into a symbolic link
+	// WalkDir does not descend into a symbolic link
+	realDir, err := gitrepo.Resolve(root, dir)
+	if err == nil {
+		err = checkGitDir(root, realDir)
 	}
-	if _, err := os.Stat(abs); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("policy: %s does not exist", dir)
-		}
-		return nil, fmt.Errorf("policy: %w", err)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("policy: %s does not exist", dir)
+	case errors.Is(err, gitrepo.ErrOutside), errors.Is(err, errInGitDir):
+		return nil, fmt.Errorf("policy: %s resolves to a path %w", dir, err)
+	case err != nil:
+		return nil, fmt.Errorf("policy: %s: %w", dir, unwrapPath(err))
 	}
+	abs := filepath.Join(root, filepath.FromSlash(realDir))
 	var mods []module
-	err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(abs, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		name := path.Join(dir, rel)
+		real := path.Join(realDir, rel) // with every symbolic link resolved
 		if d.Type()&fs.ModeSymlink != 0 {
-			rel, _ := filepath.Rel(abs, p)
-			name := path.Join(dir, filepath.ToSlash(rel))
-			info, err := os.Stat(p)
+			real, err = gitrepo.Resolve(root, real)
+			if err == nil {
+				err = checkGitDir(root, real)
+			}
+			// Whatever its name: it may be a directory of modules, and
+			// regomark does not look outside to tell
+			if errors.Is(err, gitrepo.ErrOutside) || errors.Is(err, errInGitDir) {
+				return fmt.Errorf("%s resolves to a path %w", name, err)
+			}
+			var info fs.FileInfo
+			if err == nil {
+				info, err = os.Lstat(filepath.Join(root, filepath.FromSlash(real)))
+			}
 			if err != nil {
 				// Whatever it pointed to, a policy may be missing with it
 				return fmt.Errorf("%s is a symbolic link whose target cannot be read: %w", name, unwrapPath(err))
@@ -72,17 +99,16 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 		if d.IsDir() || !strings.HasSuffix(p, ".rego") || strings.HasSuffix(p, "_test.rego") {
 			return nil
 		}
-		rel, err := filepath.Rel(abs, p)
-		if err != nil {
-			return err
+		// With the repository root as the policy directory, .git is in it
+		if err := checkGitDir(root, real); err != nil {
+			return fmt.Errorf("%s resolves to a path %w", name, err)
 		}
-		rel = filepath.ToSlash(rel)
-		src, err := os.ReadFile(p)
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(real)))
 		if err != nil {
 			return err
 		}
 		// Named by its root-relative path, which OPA's messages then show
-		m, err := ast.ParseModuleWithOpts(path.Join(dir, rel), string(src), ast.ParserOptions{RegoVersion: ast.RegoV1})
+		m, err := ast.ParseModuleWithOpts(name, string(src), ast.ParserOptions{RegoVersion: ast.RegoV1})
 		if err != nil {
 			return err
 		}
@@ -107,6 +133,17 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 		s.modules = append(s.modules, m.m)
 	}
 	return s, nil
+}
+
+var errInGitDir = errors.New("in .git")
+
+// checkGitDir returns errInGitDir when the resolved root-relative path real is
+// in .git.
+func checkGitDir(root, real string) error {
+	if gitrepo.InGitDir(root, real) {
+		return errInGitDir
+	}
+	return nil
 }
 
 // unwrapPath drops the absolute path from a file system error, whose

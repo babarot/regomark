@@ -18,7 +18,7 @@ import (
 // Build reads the documents the configuration names from the repository at
 // root and resolves their links.
 func Build(root string, cfg *config.Config) (*Input, error) {
-	paths, err := documentPaths(root, cfg)
+	sources, err := documentSources(root, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -27,8 +27,9 @@ func Build(root string, cfg *config.Config) (*Input, error) {
 		return nil, err
 	}
 	in := &Input{SchemaVersion: SchemaVersion, Root: ".", Documents: []Document{}, Files: files, Judgments: []Judgment{}, Sources: map[string][]byte{}}
-	for _, p := range paths {
-		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+	for _, s := range sources {
+		p := s.path
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(s.real)))
 		if err != nil {
 			return nil, err
 		}
@@ -45,10 +46,18 @@ func Build(root string, cfg *config.Config) (*Input, error) {
 	return in, nil
 }
 
-// documentPaths returns the root-relative paths of the documents the
-// configuration names, sorted, leaving out the excluded ones and the ones git
-// ignores.
-func documentPaths(root string, cfg *config.Config) ([]string, error) {
+// source is where a document is read from.
+type source struct {
+	path string // root-relative, as the configuration names it
+	real string // the same with every symbolic link resolved
+}
+
+// documentSources returns the documents the configuration names, sorted by
+// path, leaving out the excluded ones and the ones git ignores. The
+// repository may not be the user's own, so a document that resolves to
+// something other than its files is an error: the policies would see it, and
+// could print it.
+func documentSources(root string, cfg *config.Config) ([]source, error) {
 	var (
 		paths []string
 		err   error
@@ -69,13 +78,35 @@ func documentPaths(root string, cfg *config.Config) ([]string, error) {
 	paths = slices.DeleteFunc(paths, func(p string) bool { return ignored[p] })
 	// A document that cannot be read stops the check rather than dropping
 	// out of it, which would let the rest pass
+	slices.Sort(paths)
+	var (
+		sources []source
+		linked  []string // what the paths with a symbolic link resolve to
+	)
 	for _, p := range paths {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(p)))
+		real, err := resolveDocuments(root, p)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(real)))
 		if err != nil {
 			return nil, fmt.Errorf("documents: cannot read %s: %w", p, unwrapPath(err))
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("documents: %s is not a regular file", p)
+		}
+		sources = append(sources, source{path: p, real: real})
+		if real != p {
+			linked = append(linked, real)
+		}
+	}
+	ignored, err = gitrepo.IgnoredResolved(root, linked)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sources {
+		if ignored[s.real] {
+			return nil, fmt.Errorf("documents: %s resolves to a file git ignores", s.path)
 		}
 	}
 	if len(paths) == 0 {
@@ -84,19 +115,39 @@ func documentPaths(root string, cfg *config.Config) ([]string, error) {
 		}
 		return nil, fmt.Errorf("documents: no Markdown documents match %s", cfg.Documents)
 	}
-	slices.Sort(paths)
-	return paths, nil
+	return sources, nil
+}
+
+// resolveDocuments resolves the symbolic links in p, a document or the
+// directory of the documents, which must stay in the repository and out of
+// .git.
+func resolveDocuments(root, p string) (string, error) {
+	real, err := gitrepo.Resolve(root, p)
+	switch {
+	case errors.Is(err, gitrepo.ErrOutside):
+		return "", fmt.Errorf("documents: %s resolves to a path outside the repository", p)
+	case err != nil:
+		return "", fmt.Errorf("documents: cannot read %s: %w", p, unwrapPath(err))
+	case gitrepo.InGitDir(root, real):
+		return "", fmt.Errorf("documents: %s resolves to a path in .git", p)
+	}
+	return real, nil
 }
 
 // dirPaths returns the root-relative paths of the Markdown files right in
 // the directory dir.
 func dirPaths(root, dir string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	// Before listing it, or an error could name a file that is outside
+	real, err := resolveDocuments(root, dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("documents: %s does not exist", dir)
 		}
-		return nil, fmt.Errorf("documents: %w", err)
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(real)))
+	if err != nil {
+		return nil, fmt.Errorf("documents: cannot read %s: %w", dir, unwrapPath(err))
 	}
 	var paths []string
 	for _, e := range entries {
@@ -213,7 +264,7 @@ func resolveLinks(root string, docs []Document) error {
 	if err != nil {
 		return err
 	}
-	w := worktree{root: root, dirs: map[string][]string{}}
+	w := newWorktree(root)
 	for i := range docs {
 		for j := range docs[i].Links {
 			l := &docs[i].Links[j]
@@ -234,10 +285,21 @@ func resolveLinks(root string, docs []Document) error {
 }
 
 // worktree looks up paths in the worktree with their case as written, so that
-// a case-insensitive file system finds no more than a case-sensitive one.
+// a case-insensitive file system finds no more than a case-sensitive one. It
+// does not look outside the repository, where a symbolic link may lead.
 type worktree struct {
 	root string
-	dirs map[string][]string
+	dirs map[string]listing
+}
+
+// listing is what a directory has in it.
+type listing struct {
+	names   []string
+	outside bool // it is out of the repository, and not listed
+}
+
+func newWorktree(root string) worktree {
+	return worktree{root: root, dirs: map[string]listing{}}
 }
 
 func (w *worktree) kind(target string) string {
@@ -246,30 +308,51 @@ func (w *worktree) kind(target string) string {
 	}
 	dir := "."
 	for name := range strings.SplitSeq(target, "/") {
-		names, ok := w.dirs[dir]
+		l, ok := w.dirs[dir]
 		if !ok {
-			entries, err := os.ReadDir(filepath.Join(w.root, filepath.FromSlash(dir)))
-			if err != nil {
-				entries = nil // not a directory, or unreadable: nothing in it
-			}
-			names = make([]string, 0, len(entries))
-			for _, e := range entries {
-				names = append(names, e.Name())
-			}
-			w.dirs[dir] = names
+			l = w.list(dir)
+			w.dirs[dir] = l
 		}
-		if !slices.Contains(names, name) {
+		if l.outside {
+			return KindOutside
+		}
+		if !slices.Contains(l.names, name) {
 			return KindMissing
 		}
 		dir = path.Join(dir, name)
 	}
-	info, err := os.Stat(filepath.Join(w.root, filepath.FromSlash(target)))
+	real, err := gitrepo.Resolve(w.root, target)
+	if errors.Is(err, gitrepo.ErrOutside) {
+		return KindOutside
+	}
+	if err != nil {
+		return KindMissing // a broken symbolic link
+	}
+	info, err := os.Lstat(filepath.Join(w.root, filepath.FromSlash(real)))
 	switch {
 	case err != nil:
-		return KindMissing // a broken symbolic link
+		return KindMissing
 	case info.IsDir():
 		return KindDir
 	default:
 		return KindFile
 	}
+}
+
+// list lists the root-relative directory dir. One that is not a directory, or
+// cannot be read, has nothing in it.
+func (w *worktree) list(dir string) listing {
+	real, err := gitrepo.Resolve(w.root, dir)
+	if err != nil {
+		return listing{outside: errors.Is(err, gitrepo.ErrOutside)}
+	}
+	entries, err := os.ReadDir(filepath.Join(w.root, filepath.FromSlash(real)))
+	if err != nil {
+		return listing{}
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return listing{names: names}
 }

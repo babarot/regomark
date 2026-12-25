@@ -7,6 +7,10 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}
+  # Every run waits its turn. By default a newer run cancels the one waiting,
+  # and tagpr tags only the commit that merged a release pull request, so a
+  # release would be lost with the run of its merge
+  queue: max
 
 jobs:
   test:

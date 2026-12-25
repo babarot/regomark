@@ -23,7 +23,13 @@ func TestWorktreeKind(t *testing.T) {
 	if err := os.Symlink("nowhere", filepath.Join(root, "docs", "broken")); err != nil {
 		t.Fatal(err)
 	}
-	w := worktree{root: root, dirs: map[string][]string{}}
+	// Out of the repository, there or not
+	for name, target := range map[string]string{"ext": t.TempDir(), "gone": filepath.Join(t.TempDir(), "gone"), "in": "docs"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := newWorktree(root)
 	for target, want := range map[string]string{
 		".":            KindDir,
 		"docs":         KindDir,
@@ -35,6 +41,13 @@ func TestWorktreeKind(t *testing.T) {
 		"docs/a.md/x":  KindMissing,
 		"docs/broken":  KindMissing,
 		"missing/a.md": KindMissing,
+		"in":           KindDir,
+		"in/a.md":      KindFile,
+		"in/A.md":      KindMissing,
+		"ext":          KindOutside,
+		"ext/x.md":     KindOutside,
+		"gone":         KindOutside,
+		"gone/x.md":    KindOutside,
 	} {
 		if got := w.kind(target); got != want {
 			t.Errorf("kind(%q) = %s, want %s", target, got, want)
@@ -337,4 +350,152 @@ func TestBuildFiles(t *testing.T) {
 	if _, err := Build(root, cfg(config.Files{"*/action.json", "local/*"})); err == nil || !strings.Contains(err.Error(), "files: no files match */action.json, local/*") {
 		t.Errorf("error = %v, want no files match", err)
 	}
+}
+
+// TestBuildSymlinks checks that a document is read only when what it
+// resolves to is a file of the repository that git does not ignore.
+func TestBuildSymlinks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	// setup makes a repository in repo/ with the symbolic links, beside
+	// outside/
+	setup := func(t *testing.T, links map[string]string) string {
+		t.Helper()
+		base := t.TempDir()
+		root := filepath.Join(base, "repo")
+		for name, content := range map[string]string{
+			"outside/secret.md":  "# secret\n",
+			"repo/.gitignore":    ".env\nprivate/\n",
+			"repo/.env":          "TOKEN=x\n",
+			"repo/private/p.md":  "# private\n",
+			"repo/AGENTS.md":     "# agents\n",
+			"repo/docs/a.md":     "# a\n",
+			"repo/notes/deep.md": "# deep\n",
+		} {
+			p := filepath.Join(base, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("git", "init", "-q")
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".git", "x.md"), []byte("# git\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for name, target := range links {
+			if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(name))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+
+	const (
+		outside = " resolves to a path outside the repository"
+		inGit   = " resolves to a path in .git"
+		ignored = " resolves to a file git ignores"
+	)
+	for name, tt := range map[string]struct {
+		links   map[string]string
+		dir     string // default: docs
+		exclude []string
+		want    string // the error, or none
+	}{
+		"outside":                {links: map[string]string{"docs/l.md": "../../outside/secret.md"}, want: "docs/l.md" + outside},
+		"outside, not there":     {links: map[string]string{"docs/l.md": "../../outside/gone.md"}, want: "docs/l.md" + outside},
+		"outside, a device":      {links: map[string]string{"docs/l.md": os.DevNull}, want: "docs/l.md" + outside},
+		"outside, excluded":      {links: map[string]string{"docs/l.md": "../../outside/secret.md"}, exclude: []string{"docs/l.md"}},
+		"in .git":                {links: map[string]string{"docs/l.md": "../.git/HEAD"}, want: "docs/l.md" + inGit},
+		"ignored":                {links: map[string]string{"docs/l.md": "../.env"}, want: "docs/l.md" + ignored},
+		"in an ignored dir":      {links: map[string]string{"docs/l.md": "../private/p.md"}, want: "docs/l.md" + ignored},
+		"through a link":         {links: map[string]string{"docs/l.md": "m", "docs/m": "../.env"}, want: "docs/l.md" + ignored},
+		"inside":                 {links: map[string]string{"docs/l.md": "../AGENTS.md"}},
+		"directory outside":      {links: map[string]string{"ext": "../outside"}, dir: "ext", want: "ext" + outside},
+		"directory in .git":      {links: map[string]string{"ext": ".git"}, dir: "ext", want: "ext" + inGit},
+		".git itself":            {dir: ".git", want: ".git" + inGit},
+		"directory git ignores":  {links: map[string]string{"ext": "private"}, dir: "ext", want: "ext/p.md" + ignored},
+		"directory inside":       {links: map[string]string{"ext": "notes"}, dir: "ext"},
+		"directory through link": {links: map[string]string{"up": ".."}, dir: "up/outside", want: "up/outside" + outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setup(t, tt.links)
+			dir := tt.dir
+			if dir == "" {
+				dir = "docs"
+			}
+			docs := []config.Documents{{Dir: dir}}
+			if tt.dir == "" {
+				docs = append(docs, config.Documents{Patterns: []string{"docs/**"}})
+			}
+			for _, d := range docs {
+				in, err := Build(root, &config.Config{Documents: d, Exclude: tt.exclude})
+				if tt.want == "" {
+					if err != nil {
+						t.Errorf("%s: %v", d, err)
+					}
+					continue
+				}
+				if err == nil || err.Error() != "documents: "+tt.want {
+					t.Errorf("%s: error = %v, want %q; input: %+v", d, err, tt.want, in)
+				}
+			}
+		})
+	}
+
+	// The name in the link need not be the one .gitignore or the directory has,
+	// where the file system takes them for the same
+	for name, tt := range map[string]struct{ rule, file, link string }{
+		"other case":               {"creds.txt", "creds.txt", "CREDS.TXT"},
+		"decomposed in the link":   {"priv\u00e9.txt", "priv\u00e9.txt", "prive\u0301.txt"},
+		"decomposed in the file":   {"priv\u00e9.txt", "prive\u0301.txt", "priv\u00e9.txt"},
+		"decomposed in both":       {"priv\u00e9.txt", "prive\u0301.txt", "prive\u0301.txt"},
+		"other case, in directory": {"S/", "S/x.txt", "s/X.TXT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := setup(t, map[string]string{"docs/l.md": "../" + tt.link})
+			p := filepath.Join(root, filepath.FromSlash(tt.file))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for p, content := range map[string]string{p: "SECRET=1\n", filepath.Join(root, ".gitignore"): tt.rule + "\n"} {
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(tt.link))); err != nil {
+				t.Skip("the file system tells the names apart")
+			}
+			// As in a repository made on a case-sensitive file system
+			cmd := exec.Command("git", "config", "core.ignorecase", "false")
+			cmd.Dir = root
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git config: %v\n%s", err, out)
+			}
+			_, err := Build(root, &config.Config{Documents: config.Documents{Dir: "docs"}})
+			if err == nil || err.Error() != "documents: docs/l.md"+ignored {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+
+	t.Run("path and content", func(t *testing.T) {
+		root := setup(t, map[string]string{"docs/l.md": "../AGENTS.md"})
+		in, err := Build(root, &config.Config{Documents: config.Documents{Dir: "docs"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(in.Sources["docs/l.md"]); got != "# agents\n" {
+			t.Errorf("source of docs/l.md = %q", got)
+		}
+	})
 }

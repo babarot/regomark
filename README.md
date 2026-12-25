@@ -4,7 +4,7 @@ Check Markdown documents with rego policies.
 
 regomark reads Markdown documents into JSON that keeps the line of every block and link, resolves each link against the repository, and evaluates rego policies against that JSON with the OPA engine built in. The rules (which sections a document must have, how documents refer to each other, which links must resolve) are written in rego and tested with `opa test`; regomark itself knows nothing about any document format.
 
-It is under development.
+It is under development. The Windows binaries of a release are only built and vetted in CI; the tests run on Linux and macOS.
 
 ## Usage
 
@@ -74,11 +74,13 @@ files:
   - "*/action.yaml"
 ```
 
-An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2.
+An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2. A symbolic link to a file of the repository is read as a document (`CLAUDE.md` to `AGENTS.md`, for one); one that leads outside the repository, into `.git` or to a file git ignores exits 2 without being read.
+
+`.regomark.yaml` itself may be a symbolic link too, but one that leads outside the repository or into `.git` exits 2. To use a configuration kept outside, name it with `--config`, which takes any file.
 
 ### Policies
 
-regomark loads every `.rego` file under the policy directory except `*_test.rego`, and evaluates `data.<entrypoint>`. A symbolic link to a directory inside the policy directory is an error, since its modules would otherwise go unchecked. It adds no built-in functions, so `opa test`, `opa check` and Regal work on the policies as they are.
+regomark loads every `.rego` file under the policy directory except `*_test.rego`, and evaluates `data.<entrypoint>`. A symbolic link to a directory inside the policy directory is an error, since its modules would otherwise go unchecked. So is a policy directory, or any symbolic link in it, that leads outside the repository or into `.git`. It adds no built-in functions, so `opa test`, `opa check` and Regal work on the policies as they are.
 
 The policies come with the repository, so they get only the built-in functions that compute a value. `http.send`, `net.lookup_ip_addr`, `json.match_schema`, `json.verify_schema` (a `$ref` in a schema can name a URL or a file) and `opa.runtime` are not available; a policy that calls one exits 2 with `undefined function`. [`capabilities.go`](internal/policy/capabilities.go) lists what is available. `opa check` and `opa test` do not know about this limit.
 
@@ -139,7 +141,7 @@ The input is validated against a JSON Schema generated from regomark's types bef
 - `blocks` are the top-level blocks in document order. `kind` is one of `heading`, `paragraph`, `code`, `list`, `quote`, `html`, `rule` and `table`; `line` is where the block starts (the opening fence for fenced code) and `end_line` where it ends (its last child and a closing fence included, blank lines after it not); `text` is plain text with code spans in backquotes and a line break where a source line or a block ends, so its lines do not always match the source's (code and HTML blocks are as they are, except that every line ending is `\n`); a code or HTML block inside a list or a quote is not a block of its own, so its lines are in the `text` of that list or quote and its language is not in the input; `level` is set for headings and `lang` for fenced code.
 - `files` are the files `files` names, sorted by path, with `dir`, the directory a file is in (`.` at the repository root). A rule about a document that should exist and does not cannot report that document; report the file it should be about, such as `deploy-cloud-run/action.yml` at line 1, or the document to fix, such as the index that should list it.
 - `judgments` are the answers to the questions, sorted by path, id and line, with the question's `id`, `path` and `line`. `status` is `ok` for an answer, `not_run` when the question was not asked, `provider_failed` when asking failed and `invalid_answer` for an answer not shaped as one, or when the file given to `--judgments` cannot be read as answers. With `ok`, `verdict` is `yes` or `no`, `reason` says why, and `evidence_line` is the line a `yes` rests on; `error` says what went wrong otherwise. Unused fields are empty or 0.
-- `links` are every link in the document, reference-style links and autolinks included. `target` is the root-relative path the link points to: the destination with its backslash escapes and character references resolved (`my\_file.md` is `my_file.md`), without its fragment and query, percent-decoded, relative to the document (or to the repository root when it starts with `/`), and cleaned. `kind` is `file` or `dir` for what exists in the worktree, `missing` for what does not or what git ignores (it would not exist in a fresh clone; a path through a symbolic link or into a submodule is ignored when the link or the submodule is), `outside` for a target out of the repository, and `external` for a destination with a scheme or only a fragment (`target` is then empty). A path is matched with its case as written, so a case-insensitive file system does not hide a broken link.
+- `links` are every link in the document, reference-style links and autolinks included. `target` is the root-relative path the link points to: the destination with its backslash escapes and character references resolved (`my\_file.md` is `my_file.md`), without its fragment and query, percent-decoded, relative to the document (or to the repository root when it starts with `/`), and cleaned. `kind` is `file` or `dir` for what exists in the worktree, `missing` for what does not or what git ignores (it would not exist in a fresh clone; a path through a symbolic link or into a submodule is ignored when the link or the submodule is), `outside` for a target out of the repository, by its path or through a symbolic link, whether it exists there or not, and `external` for a destination with a scheme or only a fragment (`target` is then empty). A path is matched with its case as written, so a case-insensitive file system does not hide a broken link.
 
 ## Judging what a document means
 
