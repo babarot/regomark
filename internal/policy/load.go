@@ -38,6 +38,8 @@ type module struct {
 //   - a module outside lib/ defines deny, warn or questions, so that a
 //     misspelled rule name does not drop its rule silently, unless it
 //     defines nothing but schema_version and rule_ids;
+//   - every other rule of such a module is used by some rule, so that one
+//     misspelled beside a deny is not dropped either;
 //   - at least one module defines deny or warn;
 //   - a module in lib/ is imported by another loaded module and defines
 //     none of deny, warn and questions.
@@ -130,6 +132,9 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 		return nil, err
 	}
 	if err := checkDataRefs(mods); err != nil {
+		return nil, err
+	}
+	if err := checkUnusedRules(mods, entrypoint); err != nil {
 		return nil, err
 	}
 	s := &Set{entrypoint: entrypoint}
@@ -283,7 +288,7 @@ func declarationsOnly(m *ast.Module) bool {
 		if len(ref) != 1 {
 			return false
 		}
-		if v, ok := ref[0].Value.(ast.Var); !ok || (v != "schema_version" && v != "rule_ids") {
+		if v, ok := ref[0].Value.(ast.Var); !ok || !slices.Contains(declarationRules, string(v)) {
 			return false
 		}
 	}

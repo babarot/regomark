@@ -56,17 +56,23 @@ func checkDataRefs(mods []module) error {
 	return errors.Join(errs...)
 }
 
-// defined reports whether some rule or package of the compiled modules is
-// at, under or above the ground reference.
-func defined(c *ast.Compiler, ref ast.Ref) bool {
-	// The constant prefix of a data reference keeps only ground terms; cut
-	// it at the first one that is not a string, which no package path holds
+// stringPrefix cuts the constant prefix of a data reference, which keeps only
+// ground terms, at the first one that is not a string, which no package path
+// holds.
+func stringPrefix(ref ast.Ref) ast.Ref {
 	if i := slices.IndexFunc(ref[1:], func(t *ast.Term) bool {
 		_, ok := t.Value.(ast.String)
 		return !ok
 	}); i >= 0 {
-		ref = ref[:i+1]
+		return ref[:i+1]
 	}
+	return ref
+}
+
+// defined reports whether some rule or package of the compiled modules is
+// at, under or above the ground reference.
+func defined(c *ast.Compiler, ref ast.Ref) bool {
+	ref = stringPrefix(ref)
 	if len(ref) <= 1 || len(c.GetRules(ref)) > 0 {
 		return true
 	}
