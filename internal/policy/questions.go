@@ -50,7 +50,7 @@ func (s *Set) Questions(ctx context.Context, in *input.Input) ([]Question, error
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.eval(ctx, in, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule), schemas)
+	t, err := s.eval(ctx, in, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule), nil, schemas)
 	if err != nil {
 		return nil, err
 	}

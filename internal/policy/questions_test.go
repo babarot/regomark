@@ -195,6 +195,107 @@ deny contains {"rule": "A", "path": j.path, "line": j.line, "message": "judged"}
 	}
 }
 
+// The two evaluations must agree on the clock and on random values, or a deny
+// that reports one looks as if it read the judgments.
+func TestEvalDenyNondeterministic(t *testing.T) {
+	values := map[string]string{
+		"time": `sprintf("%d", [time.now_ns()])`,
+		"rand": `sprintf("%d", [rand.intn("x", 1000000000)])`,
+		"uuid": `uuid.rfc4122("x")`,
+	}
+	// Evaluated before deny, and only with judgments, so that the two
+	// evaluations draw a different number of random values
+	const draws = `
+a_draws contains rand.intn(sprintf("%s-%d", [j.id, i]), 1000) if {
+	some j in input.judgments
+	some i in [1, 2, 3]
+}
+
+a_draws contains uuid.rfc4122(j.id) if some j in input.judgments
+`
+	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
+	for name, value := range values {
+		for other, more := range map[string]string{"alone": "", "beside other draws": draws} {
+			t.Run(name+" "+other, func(t *testing.T) {
+				rules := "package docs\n" + more + `
+deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": ` + value + `} if true
+
+warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": ` + value + `} if true
+`
+				set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
+				res, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(res.Violations) != 2 || res.Violations[0].Message != res.Violations[1].Message {
+					t.Errorf("violations = %+v, want a deny and a warn with one message", res.Violations)
+				}
+			})
+		}
+	}
+}
+
+// Values are shared between evaluations by function and arguments, and
+// rego.metadata.rule has none: every rule must still get its own metadata.
+func TestEvalRuleMetadata(t *testing.T) {
+	rules := `package docs
+
+# METADATA
+# title: of deny
+deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": rego.metadata.rule().title} if true
+
+# METADATA
+# title: of warn
+warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": rego.metadata.rule().title} if true
+`
+	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
+	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
+	res, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Violation{
+		{Rule: "A", Severity: Deny, Path: "docs/a.md", Line: 1, Message: "of deny"},
+		{Rule: "B", Severity: Warn, Path: "docs/a.md", Line: 1, Message: "of warn"},
+	}
+	if !reflect.DeepEqual(res.Violations, want) {
+		t.Errorf("violations:\n got %+v\nwant %+v", res.Violations, want)
+	}
+}
+
+func TestEvalDenyDependsOnJudgments(t *testing.T) {
+	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusOK, Verdict: "yes", Reason: "one\n::error::two", EvidenceLine: 1}}
+	tests := []struct {
+		name, deny string
+		want       []string // substrings of the error
+	}{
+		{"only with them", `deny contains {"rule": "A", "path": j.path, "line": j.line, "message": j.reason} if some j in input.judgments`,
+			[]string{"with them (1) than without them (0)", `; only with them: "docs/a.md:1: [A] one\n::error::two"`}},
+		{"only without them", `deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": "none"} if count(input.judgments) == 0`,
+			[]string{"with them (0) than without them (1)", `; only without them: "docs/a.md:1: [A] none"`}},
+		{"as many of them", `deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": sprintf("%d judged", [count(input.judgments)])} if true`,
+			[]string{"with them (1) than without them (1)", `; only with them: "docs/a.md:1: [A] 1 judged"`}},
+		{"beside the time", `deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": sprintf("%d at %d", [count(input.judgments), time.now_ns()])} if true`,
+			[]string{"with them (1) than without them (1)"}},
+		{"in the arguments of a random value", `deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": uuid.rfc4122(sprintf("%d", [count(input.judgments)]))} if true`,
+			[]string{"with them (1) than without them (1)"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": "package docs\n\n" + tt.deny + "\n"})
+			_, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+			if err == nil {
+				t.Fatal("Eval accepted a deny that reads the judgments")
+			}
+			for _, want := range append(tt.want, "data.docs.deny depends on input.judgments") {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want one containing %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestEvalJudgmentErrors(t *testing.T) {
 	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": judgeRego})
 

@@ -9,10 +9,12 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/topdown"
+	"github.com/open-policy-agent/opa/v1/topdown/builtins"
 
 	"github.com/babarot/regomark/internal/input"
 )
@@ -44,7 +46,8 @@ type Result struct {
 //
 // deny is taken from an evaluation without the judgments, so that no answer
 // can change it, and warn from one with them. If deny differs between the
-// two, the policy set reads the judgments in deny, and Eval fails.
+// two, the policy set reads the judgments in deny, and Eval fails. Both see
+// the same time and random values, so that these alone make no difference.
 //
 // The policy set must declare schema_version, equal to the version of the
 // input, and rule_ids, a set of the IDs of its rules. Every violation must be
@@ -58,7 +61,7 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 	}
 	if len(judgments) == 0 {
 		// Both evaluations would be the same
-		pkg, err := s.evalPackage(ctx, in, printTo)
+		pkg, err := s.evalPackage(ctx, in, printTo, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -69,9 +72,17 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 		return newResult(ids, deny, warn), nil
 	}
 
+	// OPA reads the clock and draws random values anew in every evaluation.
+	// The cache keeps what such a function returned by its arguments; a shared
+	// seed would not do, since it depends on the order of the calls, which a
+	// rule that reads the judgments can change
+	same := []rego.EvalOption{
+		rego.EvalTime(time.Now()),
+		rego.EvalNDBuiltinCache(builtins.NDBCache{}),
+	}
 	// The print output comes from the evaluation with the judgments, which
 	// evaluates every rule too
-	pkg0, err := s.evalPackage(ctx, in, io.Discard)
+	pkg0, err := s.evalPackage(ctx, in, io.Discard, same)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +95,7 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 	if err := input.Validate(&with); err != nil {
 		return nil, err
 	}
-	pkg1, err := s.evalPackage(ctx, &with, printTo)
+	pkg1, err := s.evalPackage(ctx, &with, printTo, same)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +104,24 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 		return nil, err
 	}
 	if !slices.Equal(deny0, deny1) {
-		return nil, fmt.Errorf("data.%s.deny depends on input.judgments: it reports different violations with them (%d) than without them (%d); judgments may only feed warn", s.entrypoint, len(deny1), len(deny0))
+		return nil, fmt.Errorf("data.%s.deny depends on input.judgments: it reports different violations with them (%d) than without them (%d); judgments may only feed warn; %s", s.entrypoint, len(deny1), len(deny0), difference(deny0, deny1))
 	}
 	return newResult(ids, deny0, warn), nil
+}
+
+// difference names one violation that only one of the evaluations, without
+// and with the judgments, reports. It is quoted, since its message can carry
+// text from the judge, whose lines must not become lines of the output.
+func difference(without, with []Violation) string {
+	only := func(name string, vs, others []Violation) string {
+		for _, v := range vs {
+			if !slices.Contains(others, v) {
+				return fmt.Sprintf("only %s them: %q", name, fmt.Sprintf("%s:%d: [%s] %s", v.Path, v.Line, v.Rule, v.Message))
+			}
+		}
+		return ""
+	}
+	return cmp.Or(only("with", with, without), only("without", without, with))
 }
 
 func newResult(ids []string, deny, warn []Violation) *Result {
@@ -116,13 +142,13 @@ func schemaOption() (func(*rego.Rego), error) {
 	return rego.Schemas(schemas), nil
 }
 
-// evalPackage evaluates the whole entrypoint package.
-func (s *Set) evalPackage(ctx context.Context, in *input.Input, printTo io.Writer) (ast.Object, error) {
+// evalPackage evaluates the whole entrypoint package with the options.
+func (s *Set) evalPackage(ctx context.Context, in *input.Input, printTo io.Writer, evalOpts []rego.EvalOption) (ast.Object, error) {
 	schemas, err := schemaOption()
 	if err != nil {
 		return nil, err
 	}
-	doc, err := s.eval(ctx, in, "data."+s.entrypoint,
+	doc, err := s.eval(ctx, in, "data."+s.entrypoint, evalOpts,
 		schemas,
 		rego.EnablePrintStatements(true),
 		rego.PrintHook(topdown.NewPrintHook(printTo)),
@@ -169,7 +195,7 @@ func (s *Set) diagnostics(pkg ast.Object, ids []string) ([]string, []Violation, 
 // checkSchemaVersion evaluates schema_version alone, before the rest of the
 // policies, which may not even type-check against an input of another version.
 func (s *Set) checkSchemaVersion(ctx context.Context, in *input.Input) error {
-	v, err := s.eval(ctx, in, fmt.Sprintf("data.%s.schema_version", s.entrypoint))
+	v, err := s.eval(ctx, in, fmt.Sprintf("data.%s.schema_version", s.entrypoint), nil)
 	if err != nil {
 		return err
 	}
@@ -188,7 +214,7 @@ func (s *Set) checkSchemaVersion(ctx context.Context, in *input.Input) error {
 
 // eval runs the query and returns its value as a rego term, keeping sets
 // apart from arrays, or nil if the query is undefined.
-func (s *Set) eval(ctx context.Context, in *input.Input, query string, opts ...func(*rego.Rego)) (*ast.Term, error) {
+func (s *Set) eval(ctx context.Context, in *input.Input, query string, evalOpts []rego.EvalOption, opts ...func(*rego.Rego)) (*ast.Term, error) {
 	opts = append(opts,
 		rego.Query(query),
 		rego.Capabilities(capabilities()),
@@ -203,7 +229,7 @@ func (s *Set) eval(ctx context.Context, in *input.Input, query string, opts ...f
 	if err != nil {
 		return nil, err
 	}
-	rs, err := pq.Eval(ctx, rego.EvalInput(in))
+	rs, err := pq.Eval(ctx, append([]rego.EvalOption{rego.EvalInput(in)}, evalOpts...)...)
 	if err != nil {
 		return nil, err
 	}

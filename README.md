@@ -168,7 +168,7 @@ flowchart TD
 
 1. regomark evaluates the policies' `questions` and checks them. This happens on every run, judged or not.
 2. The questions are answered: by `judge.command`, by a file of answers, or not at all.
-3. The policies are evaluated twice. `deny` comes from the evaluation without the answers, `warn` from the one with them. A `deny` that reports something different with the answers is an error (exit 2).
+3. The policies are evaluated twice. `deny` comes from the evaluation without the answers, `warn` from the one with them. A `deny` that reports something different with the answers is an error (exit 2). Both evaluations see the same time and random values, so a `deny` may use `time.now_ns`, `rand.intn` or `uuid.rfc4122`.
 
 ### Asking questions
 
