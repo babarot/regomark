@@ -35,7 +35,7 @@ func load(t *testing.T, files map[string]string) *Set {
 
 func TestQuestions(t *testing.T) {
 	set := load(t, map[string]string{"schema.rego": schemaRego, "ask.rego": askRego, "rules.rego": "package docs\ndeny contains 1 if false\n"})
-	qs, err := set.Questions(context.Background(), testInput())
+	qs, err := set.Questions(context.Background(), newInput(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestQuestions(t *testing.T) {
 
 func TestQuestionsNone(t *testing.T) {
 	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": "package docs\ndeny contains 1 if false\n"})
-	qs, err := set.Questions(context.Background(), testInput())
+	qs, err := set.Questions(context.Background(), newInput(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,20 +105,11 @@ func TestQuestionsErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": "package docs\n\ndeny contains 1 if false\n\n" + tt.rules})
-			_, err := set.Questions(context.Background(), testInput())
+			_, err := set.Questions(context.Background(), newInput(t))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want one containing %q", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestQuestionsWithJudgments(t *testing.T) {
-	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": "package docs\ndeny contains 1 if false\n"})
-	in := testInput()
-	in.Judgments = []input.Judgment{{ID: "q", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
-	if _, err := set.Questions(context.Background(), in); err == nil {
-		t.Error("Questions accepted an input with judgments")
 	}
 }
 
@@ -151,7 +142,7 @@ func TestEvalJudgments(t *testing.T) {
 		{ID: "para", Path: "docs/a.md", Line: 3, Status: input.StatusNotRun},
 	}
 	var printed bytes.Buffer
-	res, err := set.Eval(context.Background(), testInput(), judgments, &printed)
+	res, err := set.Eval(context.Background(), newInput(t), judgments, &printed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,14 +170,14 @@ deny contains {"rule": "A", "path": j.path, "line": j.line, "message": "judged"}
 `
 	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
 	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
-	_, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+	_, err := set.Eval(context.Background(), newInput(t), judgments, &bytes.Buffer{})
 	want := "data.docs.deny depends on input.judgments: it reports different violations with them (1) than without them (0)"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %v, want one containing %q", err, want)
 	}
 
 	// Without judgments there is nothing to compare, and deny sees none
-	res, err := set.Eval(context.Background(), testInput(), nil, &bytes.Buffer{})
+	res, err := set.Eval(context.Background(), newInput(t), nil, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +217,7 @@ deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": ` + value
 warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": ` + value + `} if true
 `
 				set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
-				res, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+				res, err := set.Eval(context.Background(), newInput(t), judgments, &bytes.Buffer{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -253,7 +244,7 @@ warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": rego.meta
 `
 	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": rules})
 	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
-	res, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+	res, err := set.Eval(context.Background(), newInput(t), judgments, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +277,7 @@ func TestEvalDenyDependsOnJudgments(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": "package docs\n\n" + tt.deny + "\n"})
-			_, err := set.Eval(context.Background(), testInput(), judgments, &bytes.Buffer{})
+			_, err := set.Eval(context.Background(), newInput(t), judgments, &bytes.Buffer{})
 			if err == nil {
 				t.Fatal("Eval accepted a deny that reads the judgments")
 			}
@@ -302,14 +293,8 @@ func TestEvalDenyDependsOnJudgments(t *testing.T) {
 func TestEvalJudgmentErrors(t *testing.T) {
 	set := load(t, map[string]string{"schema.rego": schemaRego, "rules.rego": judgeRego})
 
-	in := testInput()
-	in.Judgments = []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
-	if _, err := set.Eval(context.Background(), in, nil, &bytes.Buffer{}); err == nil {
-		t.Error("Eval accepted an input with judgments")
-	}
-
 	bad := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: "skipped"}}
-	if _, err := set.Eval(context.Background(), testInput(), bad, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "/judgments/0/status") {
+	if _, err := set.Eval(context.Background(), newInput(t), bad, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "/judgments/0/status") {
 		t.Errorf("error = %v, want one about the status", err)
 	}
 }

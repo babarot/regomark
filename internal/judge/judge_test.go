@@ -196,7 +196,11 @@ questions contains {"id": "q", "path": d.path, "line": 1, "blocks": d.blocks, "a
 				Documents: []input.Document{{Path: "docs/a.md", Name: "a.md", Meta: meta, Blocks: bs, Links: links}},
 				Files:     []input.File{}, Judgments: []input.Judgment{},
 			}
-			qs, err := set.Questions(context.Background(), in)
+			pin, err := policy.NewInput(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			qs, err := set.Questions(context.Background(), pin)
 			if err != nil {
 				t.Fatal(err)
 			}

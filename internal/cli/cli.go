@@ -154,6 +154,20 @@ func load(dir, cfgPath string, given bool) (string, *config.Config, *input.Input
 	return root, cfg, in, nil
 }
 
+// loadPolicies loads the policy set, and converts the input, which load has
+// validated, for its evaluations.
+func loadPolicies(root string, cfg *config.Config, in *input.Input) (*policy.Set, *policy.Input, error) {
+	set, err := policy.Load(root, cfg.Policy, cfg.Entrypoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	pin, err := policy.NewInput(in)
+	if err != nil {
+		return nil, nil, err
+	}
+	return set, pin, nil
+}
+
 // loadConfig reads the configuration file at name, relative to root unless
 // absolute. One the user has not named comes with the repository, which may
 // not be the user's own, so it must be a file of the repository: an error in
@@ -219,11 +233,11 @@ func check(ctx context.Context, args []string, dir string, stdout, stderr io.Wri
 	if err != nil {
 		return false, err
 	}
-	set, err := policy.Load(root, cfg.Policy, cfg.Entrypoint)
+	set, pin, err := loadPolicies(root, cfg, in)
 	if err != nil {
 		return false, err
 	}
-	qs, err := set.Questions(ctx, in)
+	qs, err := set.Questions(ctx, pin)
 	if err != nil {
 		return false, err
 	}
@@ -231,7 +245,7 @@ func check(ctx context.Context, args []string, dir string, stdout, stderr io.Wri
 	if err != nil {
 		return false, err
 	}
-	res, err := set.Eval(ctx, in, judgments, stderr)
+	res, err := set.Eval(ctx, pin, judgments, stderr)
 	if err != nil {
 		return false, err
 	}
@@ -440,11 +454,11 @@ func dump(ctx context.Context, args []string, dir string, stdout, stderr io.Writ
 		return err
 	}
 	if mode.how != noJudging {
-		set, err := policy.Load(root, cfg.Policy, cfg.Entrypoint)
+		set, pin, err := loadPolicies(root, cfg, in)
 		if err != nil {
 			return err
 		}
-		qs, err := set.Questions(ctx, in)
+		qs, err := set.Questions(ctx, pin)
 		if err != nil {
 			return err
 		}
@@ -472,11 +486,11 @@ func questions(ctx context.Context, args []string, dir string, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	set, err := policy.Load(root, cfg.Policy, cfg.Entrypoint)
+	set, pin, err := loadPolicies(root, cfg, in)
 	if err != nil {
 		return err
 	}
-	qs, err := set.Questions(ctx, in)
+	qs, err := set.Questions(ctx, pin)
 	if err != nil {
 		return err
 	}

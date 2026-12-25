@@ -3,7 +3,6 @@ package policy
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,9 +39,9 @@ type Result struct {
 	Violations []Violation
 }
 
-// Eval evaluates the policy set against the input, whose judgments must be
-// empty, and the judgments: the answers to the policy set's questions. The
-// output of print calls in the policies goes to printTo.
+// Eval evaluates the policy set against the input and the judgments: the
+// answers to the policy set's questions. The output of print calls in the
+// policies goes to printTo.
 //
 // deny is taken from an evaluation without the judgments, so that no answer
 // can change it, and warn from one with them. If deny differs between the
@@ -52,16 +51,17 @@ type Result struct {
 // The policy set must declare schema_version, equal to the version of the
 // input, and rule_ids, a set of the IDs of its rules. Every violation must be
 // an object with exactly rule (one of rule_ids), path, line and message.
-func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgment, printTo io.Writer) (*Result, error) {
-	if len(in.Judgments) > 0 {
-		return nil, errors.New("the input to evaluate must have no judgments; they are passed apart")
-	}
+func (s *Set) Eval(ctx context.Context, in *Input, judgments []input.Judgment, printTo io.Writer) (*Result, error) {
 	if err := s.checkSchemaVersion(ctx, in); err != nil {
+		return nil, err
+	}
+	c := compile(s.modules, compileOptions{inputSchema: true, print: true})
+	if err := compileError(c); err != nil {
 		return nil, err
 	}
 	if len(judgments) == 0 {
 		// Both evaluations would be the same
-		pkg, err := s.evalPackage(ctx, in, printTo, nil)
+		pkg, err := s.evalPackage(ctx, c, in.value, printTo)
 		if err != nil {
 			return nil, err
 		}
@@ -82,7 +82,7 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 	}
 	// The print output comes from the evaluation with the judgments, which
 	// evaluates every rule too
-	pkg0, err := s.evalPackage(ctx, in, io.Discard, same)
+	pkg0, err := s.evalPackage(ctx, c, in.value, io.Discard, same...)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +90,11 @@ func (s *Set) Eval(ctx context.Context, in *input.Input, judgments []input.Judgm
 	if err != nil {
 		return nil, err
 	}
-	with := *in
-	with.Judgments = judgments
-	if err := input.Validate(&with); err != nil {
+	with, err := in.withJudgments(judgments)
+	if err != nil {
 		return nil, err
 	}
-	pkg1, err := s.evalPackage(ctx, &with, printTo, same)
+	pkg1, err := s.evalPackage(ctx, c, with, printTo, same...)
 	if err != nil {
 		return nil, err
 	}
@@ -130,29 +129,10 @@ func newResult(ids []string, deny, warn []Violation) *Result {
 	return res
 }
 
-// schemaOption type-checks the policies' references to the input against its
-// schema; it does not check the input itself, which input.Validate does.
-func schemaOption() (func(*rego.Rego), error) {
-	var schema any
-	if err := json.Unmarshal(input.Schema(), &schema); err != nil {
-		return nil, err
-	}
-	schemas := ast.NewSchemaSet()
-	schemas.Put(ast.SchemaRootRef, schema)
-	return rego.Schemas(schemas), nil
-}
-
 // evalPackage evaluates the whole entrypoint package with the options.
-func (s *Set) evalPackage(ctx context.Context, in *input.Input, printTo io.Writer, evalOpts []rego.EvalOption) (ast.Object, error) {
-	schemas, err := schemaOption()
-	if err != nil {
-		return nil, err
-	}
-	doc, err := s.eval(ctx, in, "data."+s.entrypoint, evalOpts,
-		schemas,
-		rego.EnablePrintStatements(true),
-		rego.PrintHook(topdown.NewPrintHook(printTo)),
-	)
+func (s *Set) evalPackage(ctx context.Context, c *ast.Compiler, in ast.Value, printTo io.Writer, opts ...rego.EvalOption) (ast.Object, error) {
+	opts = append([]rego.EvalOption{rego.EvalPrintHook(topdown.NewPrintHook(printTo))}, opts...)
+	doc, err := s.eval(ctx, c, in, "data."+s.entrypoint, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +174,11 @@ func (s *Set) diagnostics(pkg ast.Object, ids []string) ([]string, []Violation, 
 
 // checkSchemaVersion evaluates schema_version alone, before the rest of the
 // policies, which may not even type-check against an input of another version.
-func (s *Set) checkSchemaVersion(ctx context.Context, in *input.Input) error {
-	v, err := s.eval(ctx, in, fmt.Sprintf("data.%s.schema_version", s.entrypoint), nil)
+func (s *Set) checkSchemaVersion(ctx context.Context, in *Input) error {
+	if err := compileError(s.compiled); err != nil {
+		return err
+	}
+	v, err := s.eval(ctx, s.compiled, in.value, fmt.Sprintf("data.%s.schema_version", s.entrypoint))
 	if err != nil {
 		return err
 	}
@@ -212,24 +195,21 @@ func (s *Set) checkSchemaVersion(ctx context.Context, in *input.Input) error {
 	return nil
 }
 
-// eval runs the query and returns its value as a rego term, keeping sets
-// apart from arrays, or nil if the query is undefined.
-func (s *Set) eval(ctx context.Context, in *input.Input, query string, evalOpts []rego.EvalOption, opts ...func(*rego.Rego)) (*ast.Term, error) {
-	opts = append(opts,
+// eval runs the query on the compiled policy set and returns its value as a
+// rego term, keeping sets apart from arrays, or nil if the query is undefined.
+// Every evaluation goes through it.
+func (s *Set) eval(ctx context.Context, c *ast.Compiler, in ast.Value, query string, opts ...rego.EvalOption) (*ast.Term, error) {
+	pq, err := rego.New(
 		rego.Query(query),
+		rego.Compiler(c),
 		rego.Capabilities(capabilities()),
 		rego.StrictBuiltinErrors(true),
 		rego.GenerateJSON(func(t *ast.Term, _ *rego.EvalContext) (any, error) { return t, nil }),
-	)
-	for _, m := range s.modules {
-		// The compiler rewrites what it gets; each query compiles a copy
-		opts = append(opts, rego.ParsedModule(m.Copy()))
-	}
-	pq, err := rego.New(opts...).PrepareForEval(ctx)
+	).PrepareForEval(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rs, err := pq.Eval(ctx, append([]rego.EvalOption{rego.EvalInput(in)}, evalOpts...)...)
+	rs, err := pq.Eval(ctx, append([]rego.EvalOption{rego.EvalParsedInput(in)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
