@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.8.0](https://github.com/babarot/regomark/compare/v0.7.0...v0.8.0) - 2026-12-25
+
+### Breaking Changes
+- Refuse documents and policies linked from outside the repository by @babarot in https://github.com/babarot/regomark/pull/59
+- Refuse schemas annotations in policies by @babarot in https://github.com/babarot/regomark/pull/61
+- Refuse policy rules that nothing uses by @babarot in https://github.com/babarot/regomark/pull/62
+### Bug fixes
+- Include nested code and HTML in the text of lists and quotes by @babarot in https://github.com/babarot/regomark/pull/53
+- Keep checking when the file of answers is broken by @babarot in https://github.com/babarot/regomark/pull/54
+- Accept a deny that reports the time or a random value by @babarot in https://github.com/babarot/regomark/pull/55
+- Stop judge.command when regomark is interrupted by @babarot in https://github.com/babarot/regomark/pull/58
+- Fix a link read as pathspec magic stopping the whole check by @babarot in https://github.com/babarot/regomark/pull/60
+### Improvements
+- Match patterns with many ** in polynomial time by @babarot in https://github.com/babarot/regomark/pull/57
+
 ## [v0.7.0](https://github.com/babarot/regomark/compare/v0.6.3...v0.7.0) - 2026-12-25
 ### Breaking Changes
 - Restrict the built-in functions policies may call by @babarot in https://github.com/babarot/regomark/pull/51
