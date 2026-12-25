@@ -4,7 +4,7 @@ Check Markdown documents with rego policies.
 
 regomark reads Markdown documents into JSON that keeps the line of every block and link, resolves each link against the repository, and evaluates rego policies against that JSON with the OPA engine built in. The rules (which sections a document must have, how documents refer to each other, which links must resolve) are written in rego and tested with `opa test`; regomark itself knows nothing about any document format.
 
-It is under development.
+It is under development. The Windows binaries of a release are only built and vetted in CI; the tests run on Linux and macOS.
 
 ## Usage
 

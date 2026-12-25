@@ -32,6 +32,15 @@ golangci-lint run ./...
 go mod tidy -diff
 '''
 
+[tasks.windows]
+description = "Build and vet for Windows, whose binaries are released but which the tests do not run on"
+run = '''
+for arch in amd64 arm64; do
+  GOOS=windows GOARCH=$arch go build -o /dev/null .
+  GOOS=windows GOARCH=$arch go vet ./...
+done
+'''
+
 [tasks.vuln]
 description = "Check the dependencies and the standard library for known vulnerabilities"
 run = "go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./..."
