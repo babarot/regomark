@@ -1,0 +1,1 @@
+regomark: .regomark/policy/extra.rego:9: no rule uses dney, and regomark collects only deny, warn and questions; a rule for the tests belongs in a _test.rego file

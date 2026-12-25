@@ -204,7 +204,8 @@ func TestEvalDenyNondeterministic(t *testing.T) {
 		"uuid": `uuid.rfc4122("x")`,
 	}
 	// Evaluated before deny, and only with judgments, so that the two
-	// evaluations draw a different number of random values
+	// evaluations draw a different number of random values. warn uses it,
+	// since Load refuses a rule that nothing uses
 	const draws = `
 a_draws contains rand.intn(sprintf("%s-%d", [j.id, i]), 1000) if {
 	some j in input.judgments
@@ -212,6 +213,8 @@ a_draws contains rand.intn(sprintf("%s-%d", [j.id, i]), 1000) if {
 }
 
 a_draws contains uuid.rfc4122(j.id) if some j in input.judgments
+
+warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": "none"} if count(a_draws) < 0
 `
 	judgments := []input.Judgment{{ID: "all", Path: "docs/a.md", Line: 1, Status: input.StatusNotRun}}
 	for name, value := range values {
