@@ -1,0 +1,1 @@
+regomark: policy: .regomark/policy/extra.rego:4: a schemas annotation is not allowed: regomark checks the policies against the schema of its input
