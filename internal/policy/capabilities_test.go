@@ -114,3 +114,26 @@ deny contains 1 if {
 		t.Errorf("error = %v, want the undefined reference", err)
 	}
 }
+
+// Load and Questions go without the print calls, so nothing in one is an error
+// there. Eval keeps them, and only what does not compile stops it.
+func TestErrorsInPrint(t *testing.T) {
+	for _, tt := range []struct{ name, arg, want string }{
+		{"undefined reference", "data.lib.nothing", ""},
+		{"undeclared variable", "nothing", "var nothing is undeclared"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := load(t, map[string]string{"schema.rego": schemaRego, "r.rego": "package docs\n\ndeny contains 1 if {\n\tprint(" + tt.arg + ")\n\tfalse\n}\n"})
+			if _, err := s.Questions(t.Context(), newInput(t)); err != nil {
+				t.Errorf("Questions: %v", err)
+			}
+			_, err := s.Eval(t.Context(), newInput(t), nil, io.Discard)
+			if tt.want == "" && err != nil {
+				t.Errorf("Eval: %v", err)
+			}
+			if tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("Eval: error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
