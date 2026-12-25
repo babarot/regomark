@@ -1,0 +1,1 @@
+{"answers":[{"key":"sha256:9ac13f05f191918bfc3a63f91f630a19e4b69f9bc8951efd96c32fd9300f4562","verdict":"yes","reason":"Names a function on docs/adr.md.","evidence_line":5},{"key":"sha256:2000051837f217a6522d5fd92e2470db13c2d02d3c0147f2a1af332c39c05a53","verdict":"yes","reason":"Names a function on docs/adr2.md.","evidence_line":5}]}

@@ -408,23 +408,122 @@ func TestFromFile(t *testing.T) {
 	}
 }
 
-func TestFromFileErrors(t *testing.T) {
-	q := question(t, "q", 2)
+// sameQuestions returns two questions that differ only in their line, so that
+// they send the same prompt, and the key they share.
+func sameQuestions(t *testing.T) ([]policy.Question, string) {
+	t.Helper()
+	first := question(t, "q", 2)
+	second := first
+	second.Line = first.Line + 1
+	prompt, _, err := Prompt(first, []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []policy.Question{first, second}, Key(prompt)
+}
+
+func TestSharedKey(t *testing.T) {
 	sources := map[string][]byte{"docs/a.md": []byte(src)}
+	qs, key := sameQuestions(t)
+	out, err := Export(qs, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Questions) != 1 || out.Questions[0].Key != key || out.Questions[0].Line != qs[0].Line {
+		t.Fatalf("Export = %+v, want only the first question", out.Questions)
+	}
+	file := fmt.Sprintf(`{"answers": [{"key": %q, "verdict": "no", "reason": "fine", "evidence_line": 0}]}`, key)
+	js, stats, err := FromFile(qs, sources, []byte(file), "answers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, j := range js {
+		want := input.Judgment{ID: "q", Path: "docs/a.md", Line: qs[i].Line, Status: input.StatusOK, Verdict: "no", Reason: "fine"}
+		if j != want {
+			t.Errorf("judgments[%d] = %+v, want %+v", i, j, want)
+		}
+	}
+	if stats != (FileStats{Questions: 2, Answered: 2}) {
+		t.Errorf("stats = %+v", stats)
+	}
+}
+
+// What a judge writes never stops the check, however broken.
+func TestFromFileUnreadable(t *testing.T) {
+	sources := map[string][]byte{"docs/a.md": []byte(src)}
+	qs, key := sameQuestions(t)
+	const shape = `it is not {"answers": [...]}`
 	tests := []struct{ name, file, want string }{
-		{"not JSON", "answers", "answers.json: invalid character"},
-		{"no answers", `{}`, "answers.json: no answers"},
-		{"unknown field", `{"answers": [], "questions": []}`, `unknown field "questions"`},
-		{"answer not an object", `{"answers": [1]}`, "answers[0] is not an object"},
-		{"no key", `{"answers": [{"verdict": "no"}]}`, "answers[0] has no key"},
-		{"key twice", `{"answers": [{"key": "k"}, {"key": "k"}]}`, "more than one answer for k"},
+		{"empty", " \n", "it is empty"},
+		{"not JSON", "answers", "invalid character"},
+		{"cut short", fmt.Sprintf(`{"answers": [{"key": %q, "verdict": "no", "reason": "r", "evidence_line": 0}, {"key"`, key), "unexpected EOF"},
+		{"not an object", `[]`, shape},
+		{"null", `null`, shape},
+		{"no answers", `{}`, shape},
+		{"null answers", `{"answers": null}`, shape},
+		{"answers not an array", `{"answers": {}}`, shape},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, err := FromFile([]policy.Question{q}, sources, []byte(tt.file), "answers.json")
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %v, want one containing %q", err, tt.want)
+			js, stats, err := FromFile(qs, sources, []byte(tt.file), "answers.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Unreadable == nil || !strings.Contains(stats.Unreadable.Error(), tt.want) {
+				t.Fatalf("Unreadable = %v, want one containing %q", stats.Unreadable, tt.want)
+			}
+			if stats.Questions != 2 || stats.Failed != 2 || stats.Answered != 0 || stats.Unmatched != 0 || stats.Keyless != 0 {
+				t.Errorf("stats = %+v", stats)
+			}
+			for i, j := range js {
+				want := input.Judgment{ID: "q", Path: "docs/a.md", Line: qs[i].Line, Status: input.StatusInvalidAnswer, Error: stats.Unreadable.Error()}
+				if j != want {
+					t.Errorf("judgments[%d] = %+v, want %+v", i, j, want)
+				}
 			}
 		})
+	}
+}
+
+func TestFromFileLenient(t *testing.T) {
+	sources := map[string][]byte{"docs/a.md": []byte(src)}
+	qs, key := sameQuestions(t)
+	qs = qs[:1]
+	answer := fmt.Sprintf(`{"key": %q, "verdict": "no", "reason": "r", "evidence_line": 0}`, key)
+	reordered := fmt.Sprintf(`{"evidence_line":0,"reason":"r","verdict":"no","key":%q}`, key)
+	other := fmt.Sprintf(`{"key": %q, "verdict": "no", "reason": "another", "evidence_line": 0}`, key)
+	extra := fmt.Sprintf(`{"key": %q, "verdict": "no", "reason": "r", "evidence_line": 0, "id": "q"}`, key)
+	answered := FileStats{Questions: 1, Answered: 1}
+	tests := []struct {
+		name, file, status, err string
+		stats                   FileStats
+	}{
+		{"unknown field", `{"notes": "done", "answers": [` + answer + `]}`, input.StatusOK, "", answered},
+		{"text after the JSON", `{"answers": [` + answer + `]} Done.`, input.StatusOK, "", answered},
+		{"same answer twice", `{"answers": [` + answer + `, ` + reordered + `]}`, input.StatusOK, "", answered},
+		{"different answers", `{"answers": [` + answer + `, ` + other + `, ` + answer + `]}`, input.StatusInvalidAnswer, "more than one answer in answers.json, and they differ", FileStats{Questions: 1, Failed: 1}},
+		{"entries without a key", `{"answers": [1, null, {"verdict": "no"}, {"key": ""}, {"key": 1}, ` + answer + `]}`, input.StatusOK, "", FileStats{Questions: 1, Answered: 1, Keyless: 5}},
+		{"unknown field in an answer", `{"answers": [` + extra + `]}`, input.StatusInvalidAnswer, `unknown field "id"`, FileStats{Questions: 1, Failed: 1}},
+		{"no entries", `{"answers": []}`, input.StatusFailed, "no answer in answers.json", FileStats{Questions: 1, Failed: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			js, stats, err := FromFile(qs, sources, []byte(tt.file), "answers.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if js[0].Status != tt.status || !strings.Contains(js[0].Error, tt.err) {
+				t.Errorf("judgment = %+v, want status %s and an error containing %q", js[0], tt.status, tt.err)
+			}
+			if stats != tt.stats {
+				t.Errorf("stats = %+v, want %+v", stats, tt.stats)
+			}
+		})
+	}
+}
+
+func TestFromFileMissingSource(t *testing.T) {
+	if _, _, err := FromFile([]policy.Question{question(t, "q", 2)}, nil, []byte(`{"answers": []}`), "answers.json"); err == nil {
+		t.Error("FromFile accepted a question without a source")
 	}
 }
