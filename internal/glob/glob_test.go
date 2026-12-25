@@ -2,7 +2,9 @@ package glob
 
 import (
 	"path"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestMatch(t *testing.T) {
@@ -52,6 +54,81 @@ func TestMatchAsPathMatch(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Many ** segments against a deep path do not take exponential time
+func TestMatchManyRecursive(t *testing.T) {
+	name := strings.Repeat("a/", 40) + "x.md"
+	for _, tt := range []struct {
+		last string
+		want bool
+	}{
+		{"nope.md", false},
+		{"x.md", true},
+	} {
+		pattern := strings.Repeat("**/a/", 20) + "**/" + tt.last
+		done := make(chan bool, 1)
+		go func() { done <- Match(pattern, name) }()
+		select {
+		case got := <-done:
+			if got != tt.want {
+				t.Errorf("Match(%q, %q) = %v, want %v", pattern, name, got, tt.want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("Match(%q, %q) did not finish in a second", pattern, name)
+		}
+	}
+}
+
+// Match agrees with a matcher that tries every number of directories for
+// every **, on all short combinations of segments. Patterns without a **
+// segment are left to TestMatchAsPathMatch: they are not split into segments.
+func TestMatchAsReference(t *testing.T) {
+	names := joined([]string{"a", "b", "ab", ""}, 4)
+	for _, pattern := range joined([]string{"**", "*", "a", "b", "a*", "[ab]", "[", ""}, 4) {
+		if !recursive(pattern) {
+			continue
+		}
+		for _, name := range names {
+			want := reference(strings.Split(pattern, "/"), strings.Split(name, "/"))
+			if got := Match(pattern, name); got != want {
+				t.Fatalf("Match(%q, %q) = %v, want %v", pattern, name, got, want)
+			}
+		}
+	}
+}
+
+// reference is the definition of ** written out, exponential in the number of
+// ** segments.
+func reference(pat, name []string) bool {
+	if len(pat) == 0 {
+		return len(name) == 0
+	}
+	if pat[0] == "**" {
+		return reference(pat[1:], name) || len(name) > 0 && reference(pat, name[1:])
+	}
+	if len(name) == 0 {
+		return false
+	}
+	ok, _ := path.Match(pat[0], name[0])
+	return ok && reference(pat[1:], name[1:])
+}
+
+// joined returns every path of 1 to n of the segments.
+func joined(segments []string, n int) []string {
+	level := segments
+	all := segments
+	for range n - 1 {
+		var next []string
+		for _, l := range level {
+			for _, s := range segments {
+				next = append(next, l+"/"+s)
+			}
+		}
+		all = append(all, next...)
+		level = next
+	}
+	return all
 }
 
 func TestValidate(t *testing.T) {

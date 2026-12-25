@@ -49,29 +49,35 @@ func recursive(pattern string) bool {
 	return false
 }
 
+// matchSegments goes back only to the last ** it passed: the segments between
+// two ** are best matched as far left as they go, which leaves the most of
+// name to the rest of pat. So it takes at most len(pat) * len(name) steps or
+// so, however many ** there are.
 func matchSegments(pat, name []string) bool {
-	for len(pat) > 0 {
-		if pat[0] == "**" {
-			for len(pat) > 0 && pat[0] == "**" {
-				pat = pat[1:]
+	p, n := 0, 0
+	// the last ** passed, and where in name the segments after it are tried
+	star, from := -1, 0
+	for n < len(name) {
+		if p < len(pat) {
+			if pat[p] == "**" {
+				star, from = p, n
+				p++
+				continue
 			}
-			if len(pat) == 0 {
-				return true
+			if ok, _ := path.Match(pat[p], name[n]); ok {
+				p++
+				n++
+				continue
 			}
-			for i := range len(name) + 1 {
-				if matchSegments(pat, name[i:]) {
-					return true
-				}
-			}
+		}
+		if star < 0 {
 			return false
 		}
-		if len(name) == 0 {
-			return false
-		}
-		if ok, _ := path.Match(pat[0], name[0]); !ok {
-			return false
-		}
-		pat, name = pat[1:], name[1:]
+		from++
+		p, n = star+1, from
 	}
-	return len(name) == 0
+	for p < len(pat) && pat[p] == "**" {
+		p++
+	}
+	return p == len(pat)
 }
