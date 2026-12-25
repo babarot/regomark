@@ -178,7 +178,8 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"-v"}, ExitError, "", `unknown command "-v"`},
 		{nil, ExitError, "", "Usage:"},
 		{[]string{"--help"}, ExitOK, "Usage:", ""},
-		{[]string{"check", "-h"}, ExitOK, "", "-format"},
+		{[]string{"check", "-h"}, ExitOK, "Usage:\n  regomark check", ""},
+		{[]string{"questions", "--help"}, ExitOK, "Usage:\n  regomark check", ""},
 		{[]string{"lint"}, ExitError, "", `unknown command "lint"`},
 		{[]string{"check", "--bogus"}, ExitError, "", "flag provided but not defined"},
 		{[]string{"dump", "extra"}, ExitError, "", `unexpected argument "extra"`},
@@ -196,6 +197,9 @@ func TestRunCommands(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), tt.stderr) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.stderr)
+			}
+			if n := strings.Count(stdout.String()+stderr.String(), "Usage"); n > 1 {
+				t.Errorf("the usage is printed %d times", n)
 			}
 		})
 	}
@@ -249,6 +253,31 @@ func TestStderrHostile(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 	})
+}
+
+// A file the user names by its absolute path is not looked for in the
+// repository, and neither is the default configuration somewhere else.
+func TestMissingFileMessages(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "base"), root)
+	copyTree(t, filepath.Join("testdata", "fixtures", "policy-dangling-rego", "repo", "docs"), filepath.Join(root, "docs"))
+	git(t, root, "init", "-q")
+	gone := filepath.Join(root, "gone")
+	check := func(want string, args ...string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), append([]string{"check"}, args...), root, &stdout, &stderr)
+		if code != ExitError || stderr.String() != want {
+			t.Errorf("%v: exit code %d, stderr %q; want %q", args, code, stderr.String(), want)
+		}
+	}
+	check("regomark: --judgments: "+gone+" does not exist\n", "--judgments", gone)
+	check("regomark: config: "+gone+" does not exist\n", "--config", gone)
+	if err := os.Remove(filepath.Join(root, ".regomark.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	check("regomark: config: .regomark.yaml does not exist\n")
 }
 
 func TestRunInterrupted(t *testing.T) {

@@ -1,0 +1,1 @@
+regomark: documents: docs/doc.md is a file, not a directory; to name files, write a list of patterns, such as [docs/doc.md]

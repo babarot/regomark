@@ -90,7 +90,7 @@ func documentSources(root string, cfg *config.Config) ([]source, error) {
 		}
 		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(real)))
 		if err != nil {
-			return nil, fmt.Errorf("documents: cannot read %s: %w", p, unwrapPath(err))
+			return nil, fmt.Errorf("documents: cannot read %s: %w", p, gitrepo.UnwrapPath(err))
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("documents: %s is not a regular file", p)
@@ -113,9 +113,28 @@ func documentSources(root string, cfg *config.Config) ([]source, error) {
 		if cfg.Documents.Patterns == nil {
 			return nil, fmt.Errorf("documents: no Markdown documents to check in %s", cfg.Documents)
 		}
-		return nil, fmt.Errorf("documents: no Markdown documents match %s", cfg.Documents)
+		return nil, fmt.Errorf("documents: no Markdown documents match %s%s", cfg.Documents, directoryHint(root, cfg.Documents.Patterns))
 	}
 	return sources, nil
+}
+
+// directoryHint says how to name the documents of a directory when one of the
+// patterns, which match files, is a directory of the repository. It is empty
+// when none is.
+func directoryHint(root string, patterns []string) string {
+	for _, p := range patterns {
+		if glob.HasMeta(p) {
+			continue
+		}
+		real, err := gitrepo.Resolve(root, p)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(real))); err == nil && info.IsDir() {
+			return fmt.Sprintf("; %s is a directory: write %s for the documents right in it, or %s for those below it too", p, path.Join(p, "*.md"), path.Join(p, "**/*.md"))
+		}
+	}
+	return ""
 }
 
 // resolveDocuments resolves the symbolic links in p, a document or the
@@ -127,7 +146,7 @@ func resolveDocuments(root, p string) (string, error) {
 	case errors.Is(err, gitrepo.ErrOutside):
 		return "", fmt.Errorf("documents: %s resolves to a path outside the repository", p)
 	case err != nil:
-		return "", fmt.Errorf("documents: cannot read %s: %w", p, unwrapPath(err))
+		return "", fmt.Errorf("documents: cannot read %s: %w", p, gitrepo.UnwrapPath(err))
 	case gitrepo.InGitDir(root, real):
 		return "", fmt.Errorf("documents: %s resolves to a path in .git", p)
 	}
@@ -145,9 +164,13 @@ func dirPaths(root, dir string) ([]string, error) {
 		}
 		return nil, err
 	}
-	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(real)))
+	abs := filepath.Join(root, filepath.FromSlash(real))
+	if info, err := os.Lstat(abs); err == nil && !info.IsDir() {
+		return nil, fmt.Errorf("documents: %s is a file, not a directory; to name files, write a list of patterns, such as [%s]", dir, dir)
+	}
+	entries, err := os.ReadDir(abs)
 	if err != nil {
-		return nil, fmt.Errorf("documents: cannot read %s: %w", dir, unwrapPath(err))
+		return nil, fmt.Errorf("documents: cannot read %s: %w", dir, gitrepo.UnwrapPath(err))
 	}
 	var paths []string
 	for _, e := range entries {
@@ -209,7 +232,7 @@ func files(root string, patterns config.Files) ([]File, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("files: %s: %w", f, unwrapPath(err))
+			return nil, fmt.Errorf("files: %s: %w", f, gitrepo.UnwrapPath(err))
 		}
 		paths = append(paths, f)
 	}
@@ -227,15 +250,6 @@ func files(root string, patterns config.Files) ([]File, error) {
 
 func isMarkdown(name string) bool {
 	return strings.HasSuffix(name, ".md")
-}
-
-// unwrapPath drops the absolute path from a file system error, which names
-// the document already.
-func unwrapPath(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return pe.Err
-	}
-	return err
 }
 
 // resolveLinks sets the target and the kind of every link.

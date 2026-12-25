@@ -66,7 +66,7 @@ func Pretty(w io.Writer, vs []policy.Violation, width int) error {
 		mark = warnStyle.Render("⚠")
 	}
 	fmt.Fprintf(&b, "%s %s\n", mark, summaryStyle.Render(fmt.Sprintf("%s (%s, %s)",
-		plural(len(vs), "problem"), plural(denies, "error"), plural(len(vs)-denies, "warning"))))
+		Plural(len(vs), "problem"), Plural(denies, "error"), Plural(len(vs)-denies, "warning"))))
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -100,7 +100,8 @@ func name(s string) string {
 	return safetext.Disarm(safetext.Name(s))
 }
 
-func plural(n int, noun string) string {
+// Plural returns the count n with the noun, in the plural unless n is 1.
+func Plural(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
 	}

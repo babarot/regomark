@@ -2,6 +2,7 @@ package gitrepo
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -175,4 +176,13 @@ func InGitDir(root, p string) bool {
 		dir = child
 	}
 	return false
+}
+
+// UnwrapPath drops the path, often an absolute one, from a file system error,
+// for a message that names the file already as the user knows it.
+func UnwrapPath(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return pe.Err
+	}
+	return err
 }
