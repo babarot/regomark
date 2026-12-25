@@ -82,7 +82,7 @@ func TestLoadUsedRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := set.Eval(context.Background(), testInput(), nil, &bytes.Buffer{}); err != nil {
+		if _, err := set.Eval(context.Background(), newInput(t), nil, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestUnusedRecursion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := set.Eval(context.Background(), testInput(), nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "rego_recursion_error") {
+	if _, err := set.Eval(context.Background(), newInput(t), nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "rego_recursion_error") {
 		t.Errorf("error = %v, want a rego_recursion_error", err)
 	}
 }

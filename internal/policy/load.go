@@ -21,6 +21,9 @@ import (
 type Set struct {
 	entrypoint string
 	modules    []*ast.Module // sorted by file name
+	// compiled is the modules compiled with neither option. Its errors are
+	// left for the evaluation to report
+	compiled *ast.Compiler
 }
 
 // module is a parsed policy file with where it sits in the policy directory.
@@ -131,15 +134,16 @@ func Load(root, dir, entrypoint string) (*Set, error) {
 	if err := checkPackages(mods, dir, entrypoint); err != nil {
 		return nil, err
 	}
-	if err := checkDataRefs(mods); err != nil {
+	s := &Set{entrypoint: entrypoint}
+	for _, m := range mods {
+		s.modules = append(s.modules, m.m)
+	}
+	s.compiled = compile(s.modules, compileOptions{})
+	if err := checkDataRefs(s.compiled); err != nil {
 		return nil, err
 	}
 	if err := checkUnusedRules(mods, entrypoint); err != nil {
 		return nil, err
-	}
-	s := &Set{entrypoint: entrypoint}
-	for _, m := range mods {
-		s.modules = append(s.modules, m.m)
 	}
 	return s, nil
 }

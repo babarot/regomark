@@ -1,1 +1,1 @@
-regomark: bundle activation failed: 1 error occurred: .regomark/policy/extra.rego:5: rego_type_error: undefined function http.send
+regomark: .regomark/policy/extra.rego:5: rego_type_error: undefined function http.send

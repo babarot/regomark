@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -14,28 +15,19 @@ import (
 // the rule using it never fire. regomark loads no data besides the modules,
 // so a reference none of them defines cannot be anything else.
 //
-// The modules are compiled first, which rewrites import aliases and names of
-// the same package into full data paths. If they do not compile, the check
-// is left to the evaluation, which reports the compile errors.
-func checkDataRefs(mods []module) error {
-	compiled := make(map[string]*ast.Module, len(mods))
-	for _, m := range mods {
-		compiled[m.rel] = m.m.Copy()
-	}
-	c := ast.NewCompiler().WithCapabilities(capabilities())
-	c.Compile(compiled)
+// The compiler has rewritten import aliases and names of the same package into
+// full data paths. It must have dropped the print calls, so that a reference to
+// nothing in one is no error. If the modules do not compile, there is nothing
+// to check: the evaluation reports the compile errors.
+func checkDataRefs(c *ast.Compiler) error {
 	if c.Failed() {
 		return nil
 	}
 
 	var errs []error
 	seen := map[string]bool{}
-	for _, m := range mods {
-		cm := c.Modules[m.rel]
-		if cm == nil {
-			continue
-		}
-		for _, r := range cm.Rules {
+	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
+		for _, r := range c.Modules[name].Rules {
 			ast.WalkRefs(r, func(ref ast.Ref) bool {
 				if !ref.HasPrefix(ast.DefaultRootRef) || defined(c, ref.ConstantPrefix()) {
 					return false

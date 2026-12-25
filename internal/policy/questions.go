@@ -31,26 +31,23 @@ var questionFields = []string{"ask", "blocks", "id", "line", "path"}
 
 var questionID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// Questions evaluates the questions the policy set asks about the input,
-// whose judgments must be empty, and returns them sorted by path, id and
-// line. A policy set that defines no questions asks none.
+// Questions evaluates the questions the policy set asks about the input and
+// returns them sorted by path, id and line. A policy set that defines no
+// questions asks none.
 //
 // Every question must be an object with exactly id (lowercase letters,
 // digits and hyphens), path (a document of the input), line (from 1), blocks
 // (one or more blocks of that document, as the input has them) and ask (not
 // empty), and no two may share id, path and line.
-func (s *Set) Questions(ctx context.Context, in *input.Input) ([]Question, error) {
-	if len(in.Judgments) > 0 {
-		return nil, errors.New("the input to ask about must have no judgments")
-	}
+func (s *Set) Questions(ctx context.Context, in *Input) ([]Question, error) {
 	if err := s.checkSchemaVersion(ctx, in); err != nil {
 		return nil, err
 	}
-	schemas, err := schemaOption()
-	if err != nil {
+	c := compile(s.modules, compileOptions{inputSchema: true})
+	if err := compileError(c); err != nil {
 		return nil, err
 	}
-	t, err := s.eval(ctx, in, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule), nil, schemas)
+	t, err := s.eval(ctx, c, in.value, fmt.Sprintf("data.%s.%s", s.entrypoint, questionsRule))
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +61,7 @@ func (s *Set) Questions(ctx context.Context, in *input.Input) ([]Question, error
 		return nil, fmt.Errorf("%s: must be a set, not %s", name, ast.ValueName(t.Value))
 	}
 	docs := map[string][]input.Block{}
-	for _, d := range in.Documents {
+	for _, d := range in.documents {
 		docs[d.Path] = d.Blocks
 	}
 	var errs []error

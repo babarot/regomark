@@ -97,7 +97,7 @@ deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": rego.meta
 `, "file://"+filepath.ToSlash(filepath.Join(dir, name)))})
 		s, err := Load(root, "policy", "docs")
 		if err == nil {
-			_, err = s.Eval(t.Context(), testInput(), nil, &bytes.Buffer{})
+			_, err = s.Eval(t.Context(), newInput(t), nil, &bytes.Buffer{})
 		}
 		if err == nil {
 			t.Fatalf("%s: the policy was evaluated", name)
@@ -146,7 +146,7 @@ deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": message} 
 	message := sprintf("%s %s", [rego.metadata.rule().custom.hint, rego.metadata.chain()[0].annotations.title])
 }
 `
-	res, err := load(t, map[string]string{"schema.rego": schemaRego, "r.rego": src}).Eval(t.Context(), testInput(), nil, &bytes.Buffer{})
+	res, err := load(t, map[string]string{"schema.rego": schemaRego, "r.rego": src}).Eval(t.Context(), newInput(t), nil, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ deny contains {"rule": "A", "path": "docs/a.md", "line": 1, "message": message} 
 		"schema.rego": "# METADATA\n# title: S\n" + schemaRego,
 		"r.rego":      "# METADATA\n# title: R\npackage docs\n\ndeny contains 1 if false\n",
 	})
-	if _, err := s.Eval(t.Context(), testInput(), []input.Judgment{}, &bytes.Buffer{}); err != nil {
+	if _, err := s.Eval(t.Context(), newInput(t), []input.Judgment{}, &bytes.Buffer{}); err != nil {
 		t.Errorf("package annotations in two files: %v", err)
 	}
 }

@@ -31,15 +31,13 @@ func checkUnusedRules(mods []module, entrypoint string) error {
 	if err != nil {
 		return fmt.Errorf("entrypoint %q: %w", entrypoint, err)
 	}
-	compiled := make(map[string]*ast.Module, len(mods))
+	modules := make([]*ast.Module, 0, len(mods))
 	for _, m := range mods {
-		compiled[m.rel] = m.m.Copy()
+		modules = append(modules, m.m)
 	}
-	// The compiler drops the print calls by default, and with them the only
-	// use of a rule made for a print call. checkDataRefs lets it, so that a
-	// reference to nothing in a print call is no error
-	c := ast.NewCompiler().WithCapabilities(capabilities()).WithEnablePrintStatements(true)
-	c.Compile(compiled)
+	// With the print calls, since one may be the only use of a rule made for
+	// it. checkDataRefs goes without them
+	c := compile(modules, compileOptions{print: true})
 	if c.Failed() {
 		return nil
 	}

@@ -85,7 +85,7 @@ warn contains {"rule": "A", "path": "a.md", "line": 1, "message": sprintf("%%v",
 	x := %s
 }
 `, tt.expr)})
-			_, err := s.Eval(t.Context(), testInput(), nil, io.Discard)
+			_, err := s.Eval(t.Context(), newInput(t), nil, io.Discard)
 			if err == nil {
 				t.Fatal("the policy was evaluated")
 			}
@@ -99,8 +99,8 @@ warn contains {"rule": "A", "path": "a.md", "line": 1, "message": sprintf("%%v",
 	}
 }
 
-// The reference check compiles the policies by itself and leaves compile
-// errors to the evaluation, so a print it could not compile would turn it off.
+// The reference check leaves policies that do not compile to the evaluation, so
+// a print it could not compile would turn it off.
 func TestLoadDataRefsWithPrint(t *testing.T) {
 	root := write(t, map[string]string{"r.rego": `package docs
 

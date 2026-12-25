@@ -43,6 +43,16 @@ func testInput() *input.Input {
 	}}, Files: []input.File{}, Judgments: []input.Judgment{}}
 }
 
+// newInput returns testInput as the policy set takes it.
+func newInput(t *testing.T) *Input {
+	t.Helper()
+	in, err := NewInput(testInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
 func TestLoadPackageRules(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -244,7 +254,7 @@ warn contains {"rule": "B", "path": "docs/a.md", "line": 1, "message": "w"} if p
 		t.Fatal(err)
 	}
 	var printed bytes.Buffer
-	res, err := set.Eval(context.Background(), testInput(), nil, &printed)
+	res, err := set.Eval(context.Background(), newInput(t), nil, &printed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +318,7 @@ func TestEvalErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = set.Eval(context.Background(), testInput(), nil, &bytes.Buffer{})
+			_, err = set.Eval(context.Background(), newInput(t), nil, &bytes.Buffer{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want one containing %q", err, tt.want)
 			}
