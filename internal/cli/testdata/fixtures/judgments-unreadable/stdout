@@ -1,0 +1,2 @@
+docs/adr.md:3: warning: [FAILED] answers.json is not a file of answers: unexpected EOF
+docs/adr.md:7: [BROKEN] missing.md

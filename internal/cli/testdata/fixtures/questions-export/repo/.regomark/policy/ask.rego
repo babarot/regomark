@@ -8,6 +8,13 @@ questions contains {"id": "spec-detail", "path": d.path, "line": h.line, "blocks
 	h.text == "Decision"
 }
 
+# Asks the same about the same block from another line, so with the same key
+questions contains {"id": "spec-detail", "path": d.path, "line": b.line, "blocks": [b], "ask": "Does it name functions?"} if {
+	some d in input.documents
+	some b in d.blocks
+	b.kind == "paragraph"
+}
+
 warn contains {"rule": "SPEC", "path": j.path, "line": j.evidence_line, "message": j.reason} if {
 	some j in input.judgments
 	j.status == "ok"

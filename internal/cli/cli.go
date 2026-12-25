@@ -280,8 +280,8 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 	if len(qs) == 0 {
 		return notRun, nil
 	}
-	if len(qs) > cfg.Judge.MaxQuestions {
-		return nil, fmt.Errorf("judge: the policies ask %d questions, more than judge.max_questions (%d)", len(qs), cfg.Judge.MaxQuestions)
+	if err := checkMaxQuestions(cfg, qs); err != nil {
+		return nil, err
 	}
 	cache, err := cacheDir(root, cfg.Judge.Cache)
 	if err != nil {
@@ -306,6 +306,17 @@ func ask(ctx context.Context, mode judgingMode, root, cfgPath string, cfg *confi
 	return js, nil
 }
 
+// checkMaxQuestions fails when the policies ask more questions than
+// judge.max_questions allows. It is checked before anything is asked, or
+// written out to be asked elsewhere; once there are answers, their cost is
+// spent.
+func checkMaxQuestions(cfg *config.Config, qs []policy.Question) error {
+	if len(qs) > cfg.Judge.MaxQuestions {
+		return fmt.Errorf("judge: the policies ask %d questions, more than judge.max_questions (%d)", len(qs), cfg.Judge.MaxQuestions)
+	}
+	return nil
+}
+
 // fromFile answers the questions from a file of answers, at a path relative
 // to root unless absolute.
 func fromFile(root, file string, in *input.Input, qs []policy.Question, stderr io.Writer) ([]input.Judgment, error) {
@@ -322,6 +333,12 @@ func fromFile(root, file string, in *input.Input, qs []policy.Question, stderr i
 		return nil, fmt.Errorf("--judgments: %w", err)
 	}
 	note(stderr, "regomark: judge: %d questions, %d answered from %s, %d failed", stats.Questions, stats.Answered, file, stats.Failed)
+	if stats.Unreadable != nil {
+		fmt.Fprintf(stderr, "regomark: judge: %v\n", stats.Unreadable)
+	}
+	if stats.Keyless > 0 {
+		fmt.Fprintf(stderr, "regomark: judge: answers without a key in %s, ignored: %d\n", file, stats.Keyless)
+	}
 	if stats.Unmatched > 0 {
 		fmt.Fprintf(stderr, "regomark: judge: %d answers in %s match no question; were the documents or the policies changed after regomark questions?\n", stats.Unmatched, file)
 	}
@@ -423,6 +440,9 @@ func questions(ctx context.Context, args []string, dir string, stdout, stderr io
 	}
 	qs, err := set.Questions(ctx, in)
 	if err != nil {
+		return err
+	}
+	if err := checkMaxQuestions(cfg, qs); err != nil {
 		return err
 	}
 	out, err := judge.Export(qs, in.Sources)
