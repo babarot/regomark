@@ -98,7 +98,7 @@ files:
   - "*/action.yaml"
 ```
 
-An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2. A symbolic link to a file of the repository is read as a document (`CLAUDE.md` to `AGENTS.md`, for one); one that leads outside the repository, into `.git` into `.git` or to a file git ignores exits 2 without being read. In a partial clone with a sparse checkout, a `.gitignore` that git has not fetched yet does not count, since regomark does not let git fetch it.
+An unknown key, or a rule ID in `skip_rules` that the policy set does not declare, exits 2, as does `documents` that names no documents. Documents that git ignores are not checked, and one that cannot be read, such as a broken symbolic link, exits 2. A symbolic link to a file of the repository is read as a document (`CLAUDE.md` to `AGENTS.md`, for one); one that leads outside the repository, into `.git` or to a file git ignores exits 2 without being read. In a partial clone with a sparse checkout, a `.gitignore` that git has not fetched yet does not count, since regomark does not let git fetch it.
 
 `.regomark.yaml` itself may be a symbolic link too, but one that leads outside the repository or into `.git` exits 2. To use a configuration kept outside, name it with `--config`, which takes any file.
 
