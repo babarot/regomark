@@ -1,6 +1,7 @@
 package input
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -147,5 +148,73 @@ func TestParseBOM(t *testing.T) {
 		if len(blocks) != 1 || blocks[0].Line != 1 || strings.Contains(blocks[0].Text, string(bom)) || blocks[0].Kind == "paragraph" {
 			t.Errorf("Parse(%q) = %#v; want one block at line 1 that is not a paragraph, without the mark", src, blocks)
 		}
+	}
+}
+
+// The code and HTML blocks in a list or a quote are part of its text
+func TestParseNestedText(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"fenced code in a list", "1. a\n\n   ```sh\n   x\n     y\n\n   z\n   ```\n\n   after\n2. b\n", "a\nx\n  y\n\nz\nafter\nb"},
+		{"indented code in a list", "- a\n\n      x\n        y\n\n- b\n", "a\nx\n  y\nb"},
+		{"code indented with tabs in a list", "1. a\n\n\t```\n\tx\n\t\ty\n\t```\n", "a\nx\n\ty"},
+		{"code in a quote", "> a\n>\n> ```\n> x\n> ```\n>\n> b\n", "a\nx\nb"},
+		{"code in a list in a quote", "> - a\n>\n>   ```\n>   x\n>   ```\n>\n> b\n", "a\nx\nb"},
+		{"empty code", "> a\n>\n> ```\n> ```\n>\n> b\n", "a\nb"},
+		{"unclosed fence at the end", "- a\n\n  ```\n  x", "a\nx"},
+		{"html in a list", "- a\n\n  <div>\n  x\n  </div>\n- b\n", "a\n<div>\nx\n</div>\nb"},
+		{"html with a closing line", "- a\n\n  <!-- x\n  y -->\n\n  b\n", "a\n<!-- x\ny -->\nb"},
+		// The indentation of the first line is part of the code
+		{"starts with indented lines", "> ```\n>   x\n> y\n> ```\n", "  x\ny"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			blocks, _, _, err := Parse([]byte(tt.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(blocks) != 1 || blocks[0].Text != tt.want {
+				t.Errorf("blocks = %+v, want one with the text %q", blocks, tt.want)
+			}
+		})
+	}
+}
+
+// A document reads the same with CRLF line endings
+func TestParseCRLF(t *testing.T) {
+	src := "---\na: |\n  x\n  y\n---\n" +
+		"# h\n\n" +
+		"one `code\nspan` [a\nlink](a.md)  \nbreak\\\nend\n\n" +
+		"```sh\nx\n\ny\n```\n\n" +
+		"    indented\n\n" +
+		"<div>\nx\n</div>\n\n" +
+		"<!-- x\ny -->\n\n" +
+		"- a\n\n  ```\n  x\n  y\n  ```\n\n" +
+		"> <div>\n> x\n> </div>\n\n" +
+		"| a | b |\n|---|---|\n| 1 | 2 |\n"
+	crlf := []byte(strings.ReplaceAll(src, "\n", "\r\n"))
+	given := bytes.Clone(crlf)
+	wantBlocks, wantLinks, wantMeta, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, links, meta, err := Parse(crlf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(blocks, wantBlocks) {
+		t.Errorf("blocks:\n got %+v\nwant %+v", blocks, wantBlocks)
+	}
+	if !reflect.DeepEqual(links, wantLinks) {
+		t.Errorf("links:\n got %+v\nwant %+v", links, wantLinks)
+	}
+	if !reflect.DeepEqual(meta, wantMeta) {
+		t.Errorf("meta:\n got %+v\nwant %+v", meta, wantMeta)
+	}
+	if !bytes.Equal(crlf, given) {
+		t.Error("Parse changed the source it was given")
 	}
 }

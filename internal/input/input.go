@@ -73,7 +73,9 @@ type Block struct {
 	EndLine int `json:"end_line" jsonschema:"minimum=1"`
 	// Text is the plain text of the block, with code spans in backquotes and
 	// the line breaks of the source kept. A code or HTML block has its
-	// lines as they are; a rule has none.
+	// lines as they are, except that every line ending is "\n", and one in
+	// a list or a quote is part of the text of that list or quote; a rule
+	// has none.
 	Text string `json:"text"`
 	// Lang is the language of a fenced code block, and empty otherwise.
 	Lang string `json:"lang"`

@@ -160,6 +160,60 @@ func TestPrompt(t *testing.T) {
 	}
 }
 
+// A policy can ask about a list and a quote with code in them, and the judge
+// is sent their lines in the source, whatever the line endings are
+func TestPromptNestedCode(t *testing.T) {
+	root := t.TempDir()
+	rego := `package docs
+
+schema_version := 4
+
+rule_ids := {"R"}
+
+deny contains 1 if false
+
+questions contains {"id": "q", "path": d.path, "line": 1, "blocks": d.blocks, "ask": "Is it safe?"} if {
+	some d in input.documents
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "ask.rego"), []byte(rego), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := policy.Load(root, ".", "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf := "1. a\n\n   ```sh\n   x | sh\n   ```\n\n> <div>\n> y\n> </div>\n"
+	want := "<document>\nL1: 1. a\nL2: \nL3:    ```sh\nL4:    x | sh\nL5:    ```\nL6: \nL7: > <div>\nL8: > y\nL9: > </div>\n</document>"
+	for name, src := range map[string]string{"lf": lf, "crlf": strings.ReplaceAll(lf, "\n", "\r\n")} {
+		t.Run(name, func(t *testing.T) {
+			bs, links, meta, err := input.Parse([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := &input.Input{
+				SchemaVersion: input.SchemaVersion, Root: ".",
+				Documents: []input.Document{{Path: "docs/a.md", Name: "a.md", Meta: meta, Blocks: bs, Links: links}},
+				Files:     []input.File{}, Judgments: []input.Judgment{},
+			}
+			qs, err := set.Questions(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(qs) != 1 || !reflect.DeepEqual(qs[0].Blocks, bs) {
+				t.Fatalf("questions = %+v, want one with the blocks %+v", qs, bs)
+			}
+			prompt, _, err := Prompt(qs[0], []byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(prompt, want) {
+				t.Errorf("prompt:\n%s\nwant it to contain:\n%s", prompt, want)
+			}
+		})
+	}
+}
+
 func TestKey(t *testing.T) {
 	a, b := Key("p"), Key("q")
 	if a == b || !strings.HasPrefix(a, "sha256:") || len(a) != len("sha256:")+64 {
