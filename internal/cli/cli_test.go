@@ -197,3 +197,29 @@ func TestRunCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestRunInterrupted(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	copyTree(t, filepath.Join("testdata", "base"), root)
+	copyTree(t, filepath.Join("testdata", "fixtures", "questions-max-questions", "repo"), root)
+	git(t, root, "init", "-q")
+	git(t, root, "add", "-A")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, args := range []string{"check", "check --judge", "check --format json", "dump", "dump --judge", "questions"} {
+		t.Run(args, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run(ctx, strings.Fields(args), root, &stdout, &stderr)
+			if code != ExitInterrupted {
+				t.Errorf("exit code = %d, want %d", code, ExitInterrupted)
+			}
+			if stdout.Len() > 0 {
+				t.Errorf("stdout = %q, want nothing", stdout.String())
+			}
+			if stderr.String() != "regomark: interrupted\n" {
+				t.Errorf("stderr = %q", stderr.String())
+			}
+		})
+	}
+}

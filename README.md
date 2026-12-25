@@ -15,7 +15,7 @@ regomark questions [--config .regomark.yaml]
 regomark --version
 ```
 
-- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid configuration, no documents, no policy, a policy that breaks the rules below, a violation or a question that is not shaped as one, or a `deny` that reads the judgments.
+- `check` evaluates the policies against the documents and prints the violations. It exits 0 when there is no deny, 1 when there is one, and 2 when the check cannot be done: an invalid configuration, no documents, no policy, a policy that breaks the rules below, a violation or a question that is not shaped as one, or a `deny` that reads the judgments. Interrupted by Ctrl-C (SIGINT) or SIGTERM, `check`, `dump` and `questions` stop the running `judge.command`s, print no results and exit 130.
 - `dump` prints the input the policies receive, as JSON, for writing policy tests. With `--judge` or `--judgments`, the judgments are in it; `REGOMARK_JUDGE` does not change what it prints.
 - `questions` prints the policies' questions with the prompts `judge.command` would get, as JSON, for a judge that answers them all at once. Questions that send the same prompt are printed once.
 - `--judge` asks the policies' questions (see [Judging what a document means](#judging-what-a-document-means)) with `judge.command`; `--no-judge` does not, even with `REGOMARK_JUDGE=on`; `--judgments FILE` takes the answers from a file instead.
