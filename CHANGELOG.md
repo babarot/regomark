@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.8.1](https://github.com/babarot/regomark/compare/v0.8.0...v0.8.1) - 2026-12-26
+
+### Improvements
+- Add --eval-timeout to stop policies that do not end by @babarot in https://github.com/babarot/regomark/pull/65
+- Escape control characters and workflow commands in the output by @babarot in https://github.com/babarot/regomark/pull/66
+- Document installing and checking an untrusted repository by @babarot in https://github.com/babarot/regomark/pull/67
+### Refactorings
+- Convert the input and compile the policies only as often as needed by @babarot in https://github.com/babarot/regomark/pull/63
+
 ## [v0.8.0](https://github.com/babarot/regomark/compare/v0.7.0...v0.8.0) - 2026-12-25
 
 ### Breaking Changes
